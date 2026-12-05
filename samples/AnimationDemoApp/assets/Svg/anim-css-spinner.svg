@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <!-- Written for this repository's tests: CSS @keyframes - a spinner and pulsing shapes. -->
+  <style>
+    .arc { fill: none; stroke: #60d0a0; stroke-width: 10; stroke-linecap: round; stroke-dasharray: 90 160;
+           animation: spin 1.2s linear infinite; transform-origin: 70px 80px; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .dot { animation: pulse 1.2s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+    .dot.b { animation-delay: -0.4s; }
+    .dot.c { animation-delay: -0.8s; }
+    @keyframes pulse { from { transform: scale(0.5); opacity: 0.3; fill: #ff7040; } to { transform: scale(1.2); opacity: 1; fill: #ffd040; } }
+  </style>
+  <rect width="240" height="160" fill="#1c1c24"/>
+  <circle cx="70" cy="80" r="40" fill="none" stroke="#30303c" stroke-width="10"/>
+  <circle class="arc" cx="70" cy="80" r="40"/>
+  <circle class="dot a" cx="150" cy="80" r="10" fill="#ff7040"/>
+  <circle class="dot b" cx="180" cy="80" r="10" fill="#ff7040"/>
+  <circle class="dot c" cx="210" cy="80" r="10" fill="#ff7040"/>
+</svg>

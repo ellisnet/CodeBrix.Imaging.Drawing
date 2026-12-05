@@ -10,21 +10,21 @@ using CodeBrix.Imaging.Drawing.Shapes;
 using CodeBrix.Imaging.Drawing.Text;
 #if DEMO_NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+using CodeBrix.Imaging.Drawing.Svg;
 #endif
 
 namespace AnimationDemoApp.Demo.Scenes;
 
 /// <summary>
-/// SVG as a session element (NoSkia package only). Two documents written in this file - a gear train (gear outlines
+/// SVG as a session element (both packages; only the using differs). Two documents written in this file - a gear train (gear outlines
 /// generated as SVG path data) and a clock - are loaded with DrawingSvg and drawn with DrawingSvgShape. Per-part
 /// animation by element id: the gears turn at their gear ratios about their own centres, the clock's hands turn about
 /// the clock's centre, the clock's tick marks draw on by trimming their strokes, and the gear train's arrow fades in.
 /// Whole-element animation: the gear train fades in and the clock slides and grows into place, as any element would.
-/// The Skia painter shows a placeholder for this scene: SVG exists only in the NoSkia package.
 /// </summary>
 internal sealed class SvgPartsScene : DemoScene
 {
-#if DEMO_NOSKIA
     private readonly DrawingSession session;
     private readonly DrawingSvg gears;
     private readonly DrawingSvg clock;
@@ -87,26 +87,14 @@ internal sealed class SvgPartsScene : DemoScene
         train.GetPart(id).Pivot = centre;
         train.BindPart(session.Animations, id, AnimatedProperty.Rotation, new FloatTrack { { 0, 0f }, { 8, degreesPerSecond * 8f } });
     }
-#else
-    /// <summary>Never drawn by the Skia painter (it shows a placeholder for NoSkia-only scenes).</summary>
-    /// <param name="seconds">The time within the scene.</param>
-    /// <param name="rgba">The frame buffer, left as it is.</param>
-    public override void Render(double seconds, Span<byte> rgba)
-    {
-    }
-#endif
-
     /// <inheritdoc />
     public override string Name => "svg-parts";
 
     /// <inheritdoc />
-    public override string Title => "SVG elements and parts (NoSkia)";
+    public override string Title => "SVG elements and parts";
 
     /// <inheritdoc />
     public override string Description => "DrawingSvgShape: a loaded SVG as an element; GetPart(id) / BindPart turn, fade and trim parts at draw time";
-
-    /// <inheritdoc />
-    public override SceneAvailability Availability => SceneAvailability.NoSkiaOnly;
 
     //A 600 x 400 gear train: three meshing gears (20, 12 and 8 teeth on one tooth pitch), each turned at load so a
     //  tooth of one sits in a gap of the next, and a stroked arrow showing the first gear's direction

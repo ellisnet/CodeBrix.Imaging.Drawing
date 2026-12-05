@@ -237,7 +237,9 @@ packages side by side. It has the same structure as the Van Gogh sample:
                                API and CodeBrix.Imaging types only, so it
                                compiles against either package; scenes live
                                in Shared/Demo/Scenes and are listed in
-                               SceneCatalog.cs
+                               SceneCatalog.cs (LiveFrame.cs is the one file
+                               naming the canvas type, for live renders with
+                               render options and wipes)
   AnimationDemoApp             the application (CodeBrix.Imaging.Drawing,
                                CodeBrix.Sdl3 live window composed with
                                SkiaSharp, stills)
@@ -248,6 +250,8 @@ packages side by side. It has the same structure as the Van Gogh sample:
     dotnet run --project AnimationDemoApp -- --list          # the scenes and their times
     dotnet run --project AnimationDemoApp -- --stills 5,20   # stills -> Output/stills
     dotnet run --project AnimationDemoApp -- --scene text,fade --engine skia
+    dotnet run --project AnimationDemoApp -- --scene water --sequence 0,2,12   # numbered frames -> Output/sequence
+    dotnet run --project AnimationDemoApp -- --stills 3 --out FOLDER           # stills or a sequence elsewhere
 
 Keys in the live window: Space pause/play, Left/Right seek one second (with
 Shift: the previous or next scene), Home restart, D show/hide the debug
@@ -287,8 +291,8 @@ paragraphs in all four alignments with their line metrics and a breathing
 box trimmed with an ellipsis, a typewriter with a caret, words fading in and
 words and lines arriving as staggered pieces, outlined, gradient and
 drawn-on lettering and text riding a curve, and captions burned in from an
-inline SRT text on a broadcast title-safe area; and, in the NoSkia package
-only, SVG documents written in the sample (a gear train and a clock) drawn
+inline SRT text on a broadcast title-safe area; and SVG documents written
+in the sample (a gear train and a clock) drawn
 as session elements, the gears and hands turned by element id and the
 clock's ticks drawn on, the whole elements faded, moved and grown; and
 the painterly tools: anti-aliased and hard-edged masks of one tiny drawing
@@ -306,11 +310,52 @@ whatever their binding order, point queries (inside, edge distance, nearest
 point, the gap between two shapes) over a moving field, layers switched on
 and off by on/off tracks (a hidden matte still masking), and a frame cache
 rendering ahead of the play head with its window drawn as a strip.
-The plane panels come out byte-identical from both packages. It
-bundles Roboto (assets/Fonts, SIL OFL) and has no video output. A scene
-can declare that only one package can draw it; the other side then shows a
-plain placeholder frame (the SVG scene's code is compiled only into the
-NoSkia program, which defines the DEMO_NOSKIA symbol).
+Then the later additions: the seven blend modes on layers and on elements
+and a second session laid over the frame with SessionRenderOptions (Screen
+at a pulsing opacity); the three stroke width modes under an uneven element
+scale and a zooming camera; sketched lines boiling ten and six times a
+second and brushstrokes painting themselves on; gradients and ramps in
+sRGB, linear light, Oklab and Oklch; the line and flat looks and wipes
+between them (soft angled, iris, hard); per-layer frame operations (bloom,
+tone curve, gamma, vignette) and transitions between layers (iris, fade
+through a colour, push - also from a layer back to one below it);
+NoiseShape (value, gradient, caustics) and OwnershipShape with seams; a
+stroke-set painting planned from a picture drawn in code (direction field,
+detail map, stroke layout, painting timeline, colour picked from the
+picture, canvas weave and impasto) and a stroke morph into a second
+painting; water (drops, rain, swell and walls seen through refraction with
+glints and caustic light, and a bank reflected in a lake);
+whole-paragraph shaping in a reveal, separately typed marks per cluster
+and whole, a right-to-left Hebrew paragraph, a variable font's weight
+animated per word and per letter, and captions placed in the safe area and
+against the frame; SVG documents that animate themselves (SMIL and CSS),
+at half speed with per-part overrides on top, mix-blend-mode and
+non-scaling strokes through DrawingSvg.Features, text on a path, and the
+filter primitives (tile, morphology, convolution, turbulence driving a
+displacement map and a lighting bump map, the lights); and Lottie
+documents looping, ping-ponging and playing one frame range at half speed
+beside ordinary elements.
+The plane panels come out byte-identical from both packages. Every scene,
+SVG and Lottie included, is drawn by both packages (DEMO_NOSKIA, defined by
+the NoSkia program, only chooses the SVG namespace); a scene may still
+declare that only one package can draw it, and the other side then shows a
+plain placeholder frame. It has no video output.
+ASSETS (all in assets/, the sample's own copies): Roboto Regular and the
+variable Roboto (assets/Fonts, SIL OFL, OFL.txt) and Open Sans Regular (for
+Hebrew and SVG text; OFL-OpenSans.txt), from the CodeBrix.Platform.Fonts
+repositories; assets/Svg and assets/Lottie are copies of documents written
+for this repository's tests (tests/SvgAssets/Additions, tests/SvgAssets/
+Filters as filter-*.svg, tests/LottieAssets) - original content of this
+repository. Pictures are drawn in code.
+PACKAGES: the sample pins the drawing packages it consumes. While the
+features its later scenes use are unpublished, both of its projects pin
+locally packed versions and carry a block marked "TEMPORARY: local feed"
+that adds the local folder those packages were packed into as a restore
+source (only when the folder exists). To go back to nuget.org once the
+packages are published: pin the published version of
+CodeBrix.Imaging.Drawing.ApacheLicenseForever (AnimationDemoApp.csproj)
+and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
+(AnimationDemoApp.NoSkia.csproj) and delete the two TEMPORARY blocks.
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================
@@ -415,9 +460,11 @@ There is no tools/ folder in this repository. The repository does carry one
 maintenance script, next to the code it operates on:
 
   src/CodeBrix.Imaging.Drawing.NoSkia.Svg/internalize-surface.sh
-      The re-vendor pass for the managed SVG assembly. It makes every
+      The re-vendor pass for the vendored SVG sources (compiled into the
+      SVG assemblies of both packages; the Skia flavour's links them). It makes every
       top-level type in ShimSkiaSharp/, Model/, SceneGraph/ and Rendering/
-      internal (NoSkiaFontRegistry is the one exception) and demotes their
+      internal (the font registry SvgFontRegistry and its obsolete earlier
+      name NoSkiaFontRegistry are the exceptions) and demotes their
       "///" doc comments to "//", so the packaged documentation file cannot
       leak vendored type names. It is idempotent. The full recipe for using
       it - and the test that guards the result - is in MAINTAINER-README.txt
@@ -433,6 +480,11 @@ OPTIONAL TEST DATA
 tests/SvgAssets/ holds the sample SVG documents, their committed reference
 PNGs and the OFL-licensed Open Sans font used to make SVG text rendering
 deterministic, plus the OFL-licensed Roboto font the text tests use for
-kerning (Fonts/OFL-Roboto.txt is its licence). It is consumed by the test
+kerning and the variable Roboto (Roboto.ttf) the variable-font tests use
+(Fonts/OFL-Roboto.txt is the licence of both). It is consumed by the test
 projects only and ships in no package; see MAINTAINER-README.txt for how the references are generated and
 refreshed.
+
+tests/LottieAssets/ holds the Lottie test documents (written for this
+repository) and References/ their checked reference PNGs; like SvgAssets it
+is test data only and ships in no package.

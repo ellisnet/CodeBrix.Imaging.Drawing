@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.Effects;
 using CodeBrix.Imaging.Drawing.Shapes;
+using CodeBrix.Imaging.Drawing.Water;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
 #else
@@ -26,6 +27,9 @@ public sealed class DrawingLayer
     private float _opacity = 1f;
     private DrawingTransform _transform = DrawingTransform.Identity;
     private float _parallax = 1f;
+    private double? _startTime;
+    private double? _endTime;
+    private SessionBlendMode _blendMode = SessionBlendMode.Normal;
 
     /// <summary>
     /// The display name of the layer (for example <c>"Pain"</c>). Layer names are treated
@@ -105,6 +109,73 @@ public sealed class DrawingLayer
     public bool IsVisible { get; set; } = true;
 
     /// <summary>
+    /// When the layer starts to be shown, in seconds of the session's
+    /// <see cref="CodeBrix.Imaging.Drawing.DrawingSession.Time"/>; or <c>null</c> (the default) for
+    /// "from the beginning" - an element's <see cref="DrawingElement.StartTime"/> for a whole
+    /// layer. Outside its time window the layer is treated exactly as a hidden layer (see
+    /// <see cref="IsVisible"/>): skipped by the live render, exports, masks, ownership maps and
+    /// safe-area checks, while its elements' own time windows still apply inside it. A layer used
+    /// as a matte (<c>DrawingMask.FromLayer</c>) ignores its window, as it ignores its visibility.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when set to NaN.</exception>
+    public double? StartTime
+    {
+        get => _startTime;
+        set
+        {
+            if (value.HasValue && Double.IsNaN(value.Value)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _startTime = value;
+        }
+    }
+
+    /// <summary>
+    /// When the layer stops being shown (exclusive), in seconds of the session's time; or
+    /// <c>null</c> (the default) for "until the end". The layer is shown while
+    /// <c>StartTime &lt;= time &lt; EndTime</c> and <see cref="IsVisible"/> is <c>true</c>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when set to NaN.</exception>
+    public double? EndTime
+    {
+        get => _endTime;
+        set
+        {
+            if (value.HasValue && Double.IsNaN(value.Value)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _endTime = value;
+        }
+    }
+
+    /// <summary>
+    /// Indicates whether the layer is drawn at a moment: it is <see cref="IsVisible"/>, and the
+    /// moment is at or after <see cref="StartTime"/> (when set) and before <see cref="EndTime"/>
+    /// (when set). Without a time window this is exactly <see cref="IsVisible"/>.
+    /// </summary>
+    /// <param name="seconds">The moment, seconds of session time.</param>
+    /// <returns><c>true</c> when the layer is drawn then.</returns>
+    public bool IsVisibleAt(double seconds)
+        => IsVisible && (!_startTime.HasValue || seconds >= _startTime.Value) && (!_endTime.HasValue || seconds < _endTime.Value);
+
+    /// <summary>
+    /// How the layer combines with the layers below it (and, when the session is not faded, the
+    /// background); <see cref="SessionBlendMode.Normal"/> (the default) composites it exactly as
+    /// before. The layer's own content - its elements, then its <see cref="Mask"/>, then its
+    /// <see cref="Effects"/> - is finished first, and the finished layer is then put down in this
+    /// mode at its opacity (<c>LayerOpacity</c> x <see cref="Opacity"/>). When the session's
+    /// <c>Opacity</c> is below 1 the layers are composited inside one faded group, so a blended
+    /// layer then mixes with the layers below it but not with the background. A layer used as a
+    /// matte ignores its blend mode. Changing it never re-rasterizes the layer's elements.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when set to a value that is not defined.</exception>
+    public SessionBlendMode BlendMode
+    {
+        get => _blendMode;
+        set
+        {
+            if (!Enum.IsDefined(value)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _blendMode = value;
+        }
+    }
+
+    /// <summary>
     /// Where the whole layer is drawn: every element on it moved, rotated and scaled about an
     /// anchor, in calibrated drawing units - applied while drawing (not by resampling a
     /// picture), so the result is as sharp as untransformed content. The identity (the
@@ -151,8 +222,89 @@ public sealed class DrawingLayer
     /// </summary>
     public DrawingEffects Effects { get; set; }
 
-    //True when the layer's bitmap is post-processed (masked or with effects)
-    internal bool HasPostProcessing => Mask != null || (Effects != null && !Effects.IsEmpty);
+    /// <summary>
+    /// Whole-frame operations - a tone curve, a gamma, a vignette and a bloom - applied to
+    /// everything the layer draws, with the pixel planes' formulas (see
+    /// <see cref="DrawingFrameOperations"/>); or <c>null</c> (the default) for none. They are
+    /// applied where the <see cref="Mask"/> and <see cref="Effects"/> are, after the effects'
+    /// blur and before the glow and shadow are put under the content; like them they make the
+    /// layer redraw whole when anything on it changes. Changing it takes effect on the next render.
+    /// </summary>
+    public DrawingFrameOperations FrameOperations { get; set; }
+
+    //True when the layer has frame operations that change something
+    internal bool HasFrameOperations => FrameOperations != null && !FrameOperations.IsEmpty;
+
+    private SurfaceFinish _surfaceFinish;
+    private WaterRefraction _refraction;
+    private WaterReflection _reflection;
+
+    /// <summary>
+    /// The layer drawn as a painted SURFACE - the canvas's weave and the thickness of its stroke sets'
+    /// paint, lit from a direction (see <see cref="CodeBrix.Imaging.Drawing.Effects.SurfaceFinish"/>); or <c>null</c> (the
+    /// default) for none. Setting checks and copies the finish (an unusable one throws and the layer
+    /// keeps its own); the getter returns a copy - set it again to change it (to move the light, for
+    /// example). The layer is then post-processed whole, like a layer with effects. Not drawn under the
+    /// line and flat looks or with effects off.
+    /// </summary>
+    /// <exception cref="ArgumentException">Thrown when set to an unusable finish (the message says what to change).</exception>
+    public SurfaceFinish SurfaceFinish
+    {
+        get => _surfaceFinish?.Clone();
+        set
+        {
+            SurfaceFinish copy = value?.Clone();
+            copy?.Validate();
+            _surfaceFinish = copy;
+        }
+    }
+
+    /// <summary>
+    /// The layer's picture seen THROUGH WATER (see <see cref="WaterRefraction"/>); or <c>null</c> (the
+    /// default) for none. Setting checks and copies it (an unusable one throws and the layer keeps its
+    /// own); the getter returns a copy - set it again whenever the water changes (a new drop is a new
+    /// field). The layer is then post-processed whole, and redrawn whenever the time changes.
+    /// </summary>
+    /// <exception cref="ArgumentException">Thrown when set to an unusable refraction (the message names the value).</exception>
+    public WaterRefraction Refraction
+    {
+        get => _refraction?.Clone();
+        set
+        {
+            WaterRefraction copy = value?.Clone();
+            copy?.Validate();
+            _refraction = copy;
+        }
+    }
+
+    /// <summary>
+    /// The layer MIRRORED below a waterline (see <see cref="WaterReflection"/>); or <c>null</c> (the
+    /// default) for none. Setting checks and copies it (an unusable one throws and the layer keeps its
+    /// own); the getter returns a copy. The layer is then post-processed whole.
+    /// </summary>
+    /// <exception cref="ArgumentException">Thrown when set to an unusable reflection (the message names the value).</exception>
+    public WaterReflection Reflection
+    {
+        get => _reflection?.Clone();
+        set
+        {
+            WaterReflection copy = value?.Clone();
+            copy?.Validate();
+            _reflection = copy;
+        }
+    }
+
+    //The finish and water as set (not copied: the renderer reads them)
+    internal SurfaceFinish SurfaceFinishValue => _surfaceFinish;
+
+    internal WaterRefraction RefractionValue => _refraction;
+
+    internal WaterReflection ReflectionValue => _reflection;
+
+    //True when the layer's bitmap is post-processed (masked, with effects, frame operations, a surface
+    //  finish or water)
+    internal bool HasPostProcessing => Mask != null || (Effects != null && !Effects.IsEmpty) || HasFrameOperations
+        || _surfaceFinish != null || _refraction != null || _reflection != null;
 
     /// <summary>
     /// Marks every element on this layer as one that matters for a safe-area check (see

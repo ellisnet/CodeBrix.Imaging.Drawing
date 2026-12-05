@@ -1,14 +1,33 @@
 The code in this folder is vendored from the CodeBrix.SkiaSvg project (MIT-licensed, Svg.Skia lineage).
 The original third-party notices for that project follow below.
 
-TWO MECHANICAL CHANGES ARE APPLIED TO THE VENDORED SOURCES, and to nothing else about them.
-Their namespaces are renamed to CodeBrix.Imaging.Drawing.NoSkia.Svg.*, and the script
-internalize-surface.sh (beside this file) makes every top-level type internal and demotes its
-XML doc comments ("///") to plain comments ("//"). Neither change alters any code: the types,
-their members and their behavior are byte-faithful to upstream, the comments stay in the files
-for maintainers, and the pass is idempotent - re-run it after any refresh from upstream. It
-exists because this package promises a consumer never meets a Skia-named type or a Skia mention
-in its documentation, and the compiler emits documentation entries for internal types too.
+The vendored folders are compiled TWICE, from this one copy: into this assembly
+(CodeBrix.Imaging.Drawing.NoSkia.Svg, shipped in the NoSkia package) and - linked, not copied -
+into the Skia flavour's SVG assembly (src/CodeBrix.Imaging.Drawing.Svg, shipped in the
+CodeBrix.Imaging.Drawing package). These notices cover both. The Skia flavour's backend,
+src/CodeBrix.Imaging.Drawing.Svg/Rendering/SkiaSvgModel.cs, is adapted from CodeBrix.SkiaSvg's
+SkiaModel.cs (same lineage) and carries that file's original copyright header.
+
+TWO MECHANICAL CHANGES ARE APPLIED TO THE VENDORED SOURCES. Their namespaces are renamed to
+CodeBrix.Imaging.Drawing.NoSkia.Svg.*, and the script internalize-surface.sh (beside this file)
+makes every top-level type internal and demotes its XML doc comments ("///") to plain comments
+("//"). Neither change alters any code: the types, their members and their behavior are
+byte-faithful to upstream, the comments stay in the files for maintainers, and the pass is
+idempotent - re-run it after any refresh from upstream. It exists because this package promises a
+consumer never meets a Skia-named type or a Skia mention in its documentation, and the compiler
+emits documentation entries for internal types too.
+
+ONE SMALL SET OF LINES DEPARTS FROM UPSTREAM: CodeBrix.SvgParse grants its internals only to the
+CodeBrix.SkiaSvg assembly, so each use of an SvgParse internal member goes through
+SceneGraph/SvgParseInternalsShim.cs (this repository's own file) and is marked with a
+"// Vendoring change:" comment.
+
+VENDORED STATE: CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg folders ShimSkiaSharp, Model and SceneGraph
+at commit 555d6aa, plus that repository's uncommitted fixes of 2026-12-01 (SVG filter compiler gaps
+and reference-cycle guards) in ShimSkiaSharp/SKImageFilter.cs, Model/Services/FilterEffectsService.cs,
+Model/Services/SvgPatternPaintStateResolver.cs, SceneGraph/SvgSceneFilterContext.cs,
+SceneGraph/SvgSceneReferenceGuard.cs, SceneGraph/SvgScenePaintingService.cs and
+SceneGraph/SvgSceneCompiler.cs. (To be replaced by the commit id once those fixes are committed.)
 
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 

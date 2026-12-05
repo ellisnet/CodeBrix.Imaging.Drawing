@@ -164,8 +164,132 @@ public sealed class TextShape : DrawingShape
     {
     }
 
+    /// <summary>
+    /// Creates a line of text in a flat color, choosing what is drawn for characters the font
+    /// does not have (see <see cref="MissingCharacterMode"/>; the other constructors draw the
+    /// font's own <c>.notdef</c> glyph, <see cref="MissingCharacterMode.FontDefault"/>).
+    /// </summary>
+    /// <param name="text">The text; null is treated as empty (which draws nothing).</param>
+    /// <param name="x">The anchor's horizontal position, in calibrated drawing units.</param>
+    /// <param name="y">The baseline's vertical position, in calibrated drawing units.</param>
+    /// <param name="size">The em size, in calibrated drawing units; must be positive.</param>
+    /// <param name="fonts">The registry the font comes from.</param>
+    /// <param name="color">The text's color; or <c>null</c> to use the owning layer's color.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the registry's first font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space the glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="fonts"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/> or <paramref name="missingCharacters"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the registry holds no font at all.</exception>
+    public TextShape(string text, float x, float y, float size, FontRegistry fonts,
+        Color? color, TextAlign align, float tracking, string familyName, bool kerning, MissingCharacterMode missingCharacters)
+        : this(text, x, y, size, fonts, color, null, align, tracking, familyName, kerning, missingCharacters)
+    {
+    }
+
+    /// <summary>
+    /// Creates a line of text painted by a fill, choosing what is drawn for characters the font
+    /// does not have (see <see cref="MissingCharacterMode"/>).
+    /// </summary>
+    /// <param name="text">The text; null is treated as empty (which draws nothing).</param>
+    /// <param name="x">The anchor's horizontal position, in calibrated drawing units.</param>
+    /// <param name="y">The baseline's vertical position, in calibrated drawing units.</param>
+    /// <param name="size">The em size, in calibrated drawing units; must be positive.</param>
+    /// <param name="fonts">The registry the font comes from.</param>
+    /// <param name="fill">The fill that paints the glyphs.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the registry's first font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space the glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="fonts"/> or <paramref name="fill"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/> or <paramref name="missingCharacters"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the registry holds no font at all.</exception>
+    public TextShape(string text, float x, float y, float size, FontRegistry fonts, ShapeFill fill,
+        TextAlign align, float tracking, string familyName, bool kerning, MissingCharacterMode missingCharacters)
+        : this(text, x, y, size, fonts, null, fill ?? throw new ArgumentNullException(nameof(fill)), align, tracking, familyName, kerning,
+            missingCharacters)
+    {
+    }
+
+    /// <summary>
+    /// Creates a line of text in a flat color, choosing what is drawn for missing characters and
+    /// where the glyphs come from (see <see cref="TextShapingMode"/>; the other constructors use
+    /// <see cref="TextShapingMode.WholeParagraph"/>: the line is shaped once in the direction of its
+    /// first strong character - a right-to-left line is drawn right to left - and every glyph is
+    /// drawn where that shaping put it, tracking added between its clusters in drawing order).
+    /// Pass <see cref="TextShapingMode.PerCluster"/> to reproduce the text layout of earlier versions.
+    /// </summary>
+    /// <param name="text">The text; null is treated as empty (which draws nothing).</param>
+    /// <param name="x">The anchor's horizontal position, in calibrated drawing units.</param>
+    /// <param name="y">The baseline's vertical position, in calibrated drawing units.</param>
+    /// <param name="size">The em size, in calibrated drawing units; must be positive.</param>
+    /// <param name="fonts">The registry the font comes from.</param>
+    /// <param name="color">The text's color; or <c>null</c> to use the owning layer's color.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the registry's first font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space the glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <param name="shaping">Where the glyphs come from.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="fonts"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/>, <paramref name="missingCharacters"/> or <paramref name="shaping"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the registry holds no font at all.</exception>
+    public TextShape(string text, float x, float y, float size, FontRegistry fonts,
+        Color? color, TextAlign align, float tracking, string familyName, bool kerning, MissingCharacterMode missingCharacters,
+        TextShapingMode shaping)
+        : this(text, x, y, size, fonts, color, null, align, tracking, familyName, kerning, missingCharacters, shaping)
+    {
+    }
+
+    /// <summary>
+    /// Creates a line of text painted by a fill, choosing what is drawn for missing characters and
+    /// where the glyphs come from (see <see cref="TextShapingMode"/>).
+    /// </summary>
+    /// <param name="text">The text; null is treated as empty (which draws nothing).</param>
+    /// <param name="x">The anchor's horizontal position, in calibrated drawing units.</param>
+    /// <param name="y">The baseline's vertical position, in calibrated drawing units.</param>
+    /// <param name="size">The em size, in calibrated drawing units; must be positive.</param>
+    /// <param name="fonts">The registry the font comes from.</param>
+    /// <param name="fill">The fill that paints the glyphs.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the registry's first font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space the glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <param name="shaping">Where the glyphs come from.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="fonts"/> or <paramref name="fill"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/>, <paramref name="missingCharacters"/> or <paramref name="shaping"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the registry holds no font at all.</exception>
+    public TextShape(string text, float x, float y, float size, FontRegistry fonts, ShapeFill fill,
+        TextAlign align, float tracking, string familyName, bool kerning, MissingCharacterMode missingCharacters, TextShapingMode shaping)
+        : this(text, x, y, size, fonts, null, fill ?? throw new ArgumentNullException(nameof(fill)), align, tracking, familyName, kerning,
+            missingCharacters, shaping)
+    {
+    }
+
     private TextShape(string text, float x, float y, float size, FontRegistry fonts,
         Color? color, ShapeFill fill, TextAlign align, float tracking, string familyName, bool kerning)
+        : this(text, x, y, size, fonts, color, fill, align, tracking, familyName, kerning, MissingCharacterMode.FontDefault)
+    {
+    }
+
+    private TextShape(string text, float x, float y, float size, FontRegistry fonts,
+        Color? color, ShapeFill fill, TextAlign align, float tracking, string familyName, bool kerning,
+        MissingCharacterMode missingCharacters)
+        : this(text, x, y, size, fonts, color, fill, align, tracking, familyName, kerning, missingCharacters, TextShapingMode.WholeParagraph)
+    {
+    }
+
+    private TextShape(string text, float x, float y, float size, FontRegistry fonts,
+        Color? color, ShapeFill fill, TextAlign align, float tracking, string familyName, bool kerning,
+        MissingCharacterMode missingCharacters, TextShapingMode shaping)
         : base(1f, color, fill)
     {
         if (fonts == null) { throw new ArgumentNullException(nameof(fonts)); }
@@ -181,9 +305,42 @@ public sealed class TextShape : DrawingShape
         Align = align;
         Tracking = tracking;
         Kerning = kerning;
-        _outline = TextOutline.Build(fonts, Text, size, familyName, tracking, kerning);
+        if (!Enum.IsDefined(missingCharacters)) { throw new ArgumentOutOfRangeException(nameof(missingCharacters)); }
+        MissingCharacterMode = missingCharacters;
+        if (!Enum.IsDefined(shaping)) { throw new ArgumentOutOfRangeException(nameof(shaping)); }
+        Shaping = shaping;
+        _outline = TextOutline.Build(fonts, Text, size, familyName, tracking, kerning, missingCharacters, shaping);
         FamilyName = _outline.FamilyName;
     }
+
+    /// <summary>
+    /// What is drawn for a character the font lacks (<see cref="MissingCharacterMode.FontDefault"/>
+    /// unless the shape was created with another mode).
+    /// </summary>
+    public MissingCharacterMode MissingCharacterMode { get; }
+
+    /// <summary>
+    /// Where the glyphs come from (<see cref="TextShapingMode.WholeParagraph"/> unless the shape was
+    /// created with another mode).
+    /// </summary>
+    public TextShapingMode Shaping { get; }
+
+    /// <summary>
+    /// Whether the line was shaped and drawn right to left: with
+    /// <see cref="TextShapingMode.WholeParagraph"/> (the default), when the text's first strong
+    /// character is of a right-to-left script; never with <see cref="TextShapingMode.PerCluster"/>. Its glyphs are still placed from <see cref="Left"/> rightwards, in the
+    /// order they are seen.
+    /// </summary>
+    public bool IsRightToLeft => _outline.IsRightToLeft;
+
+    /// <summary>
+    /// The characters of <see cref="Text"/> the font does not have, in text order (empty when it
+    /// has them all) - reported whatever <see cref="MissingCharacterMode"/> draws for them.
+    /// </summary>
+    public IReadOnlyList<MissingCharacter> MissingCharacters => _outline.Missing;
+
+    /// <summary>Indicates whether the font lacks any character of <see cref="Text"/>.</summary>
+    public bool HasMissingCharacters => _outline.Missing.Length > 0;
 
     /// <summary>
     /// The glyph outlines exactly as drawn (closed contours of lines and curves, placed at the

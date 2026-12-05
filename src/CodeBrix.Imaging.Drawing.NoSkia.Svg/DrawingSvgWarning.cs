@@ -1,7 +1,11 @@
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
-/// One thing a loaded SVG document asked for that the managed renderer could not do
+/// One thing a loaded SVG document asked for that the renderer could not do
 /// exactly. Warnings are values: two warnings with the same kind and message are equal, and
 /// <see cref="DrawingSvg.Warnings"/> reports each distinct one once.
 /// </summary>

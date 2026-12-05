@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="240" height="160" viewBox="0 0 240 160">
+  <!-- Written for this repository's tests: SMIL colour, transform and motion along a path. -->
+  <rect width="240" height="160" fill="#14182a"/>
+  <path id="orbit" d="M 40 80 C 40 20 200 20 200 80 C 200 140 40 140 40 80 Z" fill="none" stroke="#3a4670" stroke-width="2" stroke-dasharray="6 4"/>
+  <circle id="sun" cx="120" cy="80" r="18" fill="#ffb000">
+    <animate attributeName="fill" values="#ffb000;#ff5030;#ffb000" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="r" values="18;22;18" dur="4s" repeatCount="indefinite"/>
+  </circle>
+  <g id="ray" transform="translate(120 80)">
+    <rect x="-3" y="-34" width="6" height="12" rx="2" fill="#ffd870"/>
+    <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s" additive="sum" repeatCount="indefinite"/>
+  </g>
+  <g id="planet">
+    <circle r="9" fill="#40c0ff" stroke="#ffffff" stroke-width="2"/>
+    <rect x="6" y="-2" width="10" height="4" fill="#ffffff"/>
+    <animateMotion dur="4s" rotate="auto" repeatCount="indefinite"><mpath xlink:href="#orbit"/></animateMotion>
+  </g>
+  <rect id="bar" x="20" y="146" width="200" height="6" rx="3" fill="#40c0ff" opacity="0.3">
+    <animate attributeName="opacity" values="0.3;1;0.3" keyTimes="0;0.5;1" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="fill" from="#40c0ff" to="#ff60a0" dur="4s" repeatCount="indefinite"/>
+  </rect>
+</svg>

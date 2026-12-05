@@ -190,6 +190,8 @@ public sealed class DrawingMask : IDisposable
     //  is composited destination-in (keep where covered) or destination-out (keep where not)
     internal void Apply(SKCanvas canvas, double time)
     {
+        //A mask's colours are coverage, not paint: no render-time look applies inside it
+        using SceneLook.Scope coverage = SceneLook.EnterCoverage();
         using var compositePaint = new SKPaint { BlendMode = IsInverted ? SKBlendMode.DstOut : SKBlendMode.DstIn };
         canvas.SaveLayer(compositePaint);
         switch (Kind)
@@ -213,6 +215,7 @@ public sealed class DrawingMask : IDisposable
             default:
             {
                 SKColor color = Layer.ColorValue;
+                using RenderClock.Scope clock = RenderClock.Enter(time);
                 foreach (DrawingElement element in Layer.GetElements())
                 {
                     if (element.IsDynamic && !element.IsVisibleAt(time)) { continue; }

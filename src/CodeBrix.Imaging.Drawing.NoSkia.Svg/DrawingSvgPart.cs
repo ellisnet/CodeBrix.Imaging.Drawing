@@ -1,8 +1,16 @@
 using System;
 using CodeBrix.Imaging.Drawing.Models;
+#if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
+#else
+using CodeBrix.Imaging.Drawing.Svg.Rendering;
+#endif
 
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
 /// The animatable overrides of one part of a <see cref="DrawingSvgShape"/> - every element of the

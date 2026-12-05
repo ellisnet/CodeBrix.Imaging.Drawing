@@ -1,4 +1,8 @@
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
 /// How a <see cref="DrawingSvgShape"/> fits the document's bounds (<see cref="DrawingSvg.Bounds"/>)

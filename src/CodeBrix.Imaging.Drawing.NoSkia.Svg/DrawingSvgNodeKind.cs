@@ -1,4 +1,8 @@
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
 /// What an SVG element became in the compiled scene - the Drawing-named view of the scene

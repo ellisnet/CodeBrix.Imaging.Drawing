@@ -15,12 +15,21 @@
     CodeBrix.Imaging.Drawing.NoSkia package instead: no SkiaSharp, no native library, no window.
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever" Version="1.0.323.291" />
+    <PackageReference Include="CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever" Version="1.0.336.168" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\**\*.cs" LinkBase="Shared" />
     <None Include="..\assets\**\*" LinkBase="assets" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging.Drawing (and the CodeBrix.Imaging it depends on) is published;
+    then pin the published version and remove this (both projects of this sample carry the same block - search for
+    "TEMPORARY: local feed"). The scenes of today's additions need the unpublished library API.
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
 
 </Project>

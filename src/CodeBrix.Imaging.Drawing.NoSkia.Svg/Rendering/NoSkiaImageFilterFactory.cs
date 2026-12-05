@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using CodeBrix.Imaging;
 using CodeBrix.Imaging.Drawing.NoSkia;
 using CodeBrix.Imaging.Drawing.NoSkia.Raster;
@@ -11,13 +12,13 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
 
 // <summary>
 // Builds fully managed evaluators for compiled SVG filter chains (shim
-// <see cref="SKImageFilter"/> graphs). The first tier of SVG filter primitives is
-// evaluated for real - feGaussianBlur, feOffset, feMerge, feFlood, feColorMatrix /
-// feComponentTransfer (color filters), feBlend / feComposite (blend and arithmetic
-// composition), and feImage - which covers the filters found in typical document SVGs.
-// Exotic primitives (lighting, displacement, morphology, convolution, turbulence) pass
-// their input through unchanged and report through <see cref="UnsupportedPrimitive"/>,
-// so a filtered element always still renders.
+// <see cref="SKImageFilter"/> graphs). feGaussianBlur, feOffset, feMerge, feFlood,
+// feColorMatrix / feComponentTransfer (color filters), feBlend / feComposite (blend and
+// arithmetic composition) and feImage are evaluated here; feTile, feMorphology,
+// feDisplacementMap, feConvolveMatrix, feTurbulence and the lighting primitives go through
+// <see cref="SvgFilterPrimitiveRunner"/>, the shared managed code the Skia package evaluates
+// them with too. A node outside that set passes its input through unchanged and reports
+// through <see cref="UnsupportedPrimitive"/>, so a filtered element always still renders.
 // <para>
 // Every primitive's parameters stay in SVG user units; the device scale arrives at
 // evaluation time from the canvas (the transform in force when the filtered layer
@@ -37,6 +38,9 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
     // be evaluated and passed its input through unchanged.
     // </summary>
     public Action<string> UnsupportedPrimitive { get; set; }
+
+    // <summary>An optional callback invoked with each filter attribute that is not honoured.</summary>
+    public Action<DrawingSvgWarningKind, string> Warning { get; set; }
 
     // <inheritdoc />
     public DrawingImageFilter Create(SKImageFilter filter)
@@ -59,8 +63,14 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
         public override string Description => Describe(_filter);
 
         public override DrawingBitmap Apply(DrawingBitmap source, float deviceScale)
+            => Apply(source, deviceScale, Matrix3x2.CreateScale(deviceScale));
+
+        //The layer's translation places what the filter draws itself - a picture or image
+        //  input, the crop of a filter region - where the layer's content is. Without one
+        //  (output scaling only) every step is exactly the scale-only arithmetic
+        public override DrawingBitmap Apply(DrawingBitmap source, float deviceScale, Matrix3x2 layerMatrix)
         {
-            DrawingBitmap result = _factory.Evaluate(_filter, source, deviceScale);
+            DrawingBitmap result = _factory.Evaluate(_filter, source, deviceScale, layerMatrix.Translation);
             return result ?? source.Copy();
         }
     }
@@ -122,8 +132,13 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
             ? typeName.Substring(0, typeName.Length - "ImageFilter".Length)
             : typeName;
 
-    private DrawingBitmap Evaluate(SKImageFilter filter, DrawingBitmap source, float deviceScale)
+    private DrawingBitmap Evaluate(SKImageFilter filter, DrawingBitmap source, float deviceScale, Vector2 layerOffset)
     {
+        if (SvgFilterPrimitiveRunner.IsManaged(filter))
+        {
+            return EvaluateManaged(filter, source, deviceScale, layerOffset);
+        }
+
         switch (filter)
         {
             case null:
@@ -131,7 +146,7 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
 
             case BlurImageFilter blur:
             {
-                using DrawingBitmap input = Evaluate(blur.Input, source, deviceScale);
+                using DrawingBitmap input = Evaluate(blur.Input, source, deviceScale, layerOffset);
                 float sigma = ((MathF.Abs(blur.SigmaX) + MathF.Abs(blur.SigmaY)) / 2f) * deviceScale;
                 DrawingBitmap output;
                 if (sigma < 0.01f)
@@ -145,28 +160,28 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                     output = new DrawingBitmap(input.Info);
                     output.LoadFromImagingRgba(image);
                 }
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case OffsetImageFilter offset:
             {
-                using DrawingBitmap input = Evaluate(offset.Input, source, deviceScale);
+                using DrawingBitmap input = Evaluate(offset.Input, source, deviceScale, layerOffset);
                 var output = new DrawingBitmap(input.Info);
                 int deltaX = (int)MathF.Round(offset.Dx * deviceScale);
                 int deltaY = (int)MathF.Round(offset.Dy * deviceScale);
                 BlitShifted(input, output, deltaX, deltaY);
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case ColorFilterImageFilter colorFilter:
             {
-                DrawingBitmap output = Evaluate(colorFilter.Input, source, deviceScale);
+                DrawingBitmap output = Evaluate(colorFilter.Input, source, deviceScale, layerOffset);
                 DrawingColorFilter converted = Model?.ToDrawingColorFilter(colorFilter.ColorFilter);
                 if (converted != null)
                 {
                     ApplyColorFilter(output, converted);
                 }
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case MergeImageFilter merge:
@@ -176,29 +191,29 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                 {
                     foreach (SKImageFilter memberFilter in merge.Filters)
                     {
-                        using DrawingBitmap member = Evaluate(memberFilter, source, deviceScale);
+                        using DrawingBitmap member = Evaluate(memberFilter, source, deviceScale, layerOffset);
                         BlendOnto(output, member, DrawingBlendMode.SrcOver);
                     }
                 }
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case BlendModeImageFilter blend:
             {
-                using DrawingBitmap background = Evaluate(blend.Background, source, deviceScale);
-                using DrawingBitmap foreground = Evaluate(blend.Foreground, source, deviceScale);
+                using DrawingBitmap background = Evaluate(blend.Background, source, deviceScale, layerOffset);
+                using DrawingBitmap foreground = Evaluate(blend.Foreground, source, deviceScale, layerOffset);
                 DrawingBitmap output = background.Copy();
                 BlendOnto(output, foreground, Model?.ToDrawingBlendMode(blend.Mode) ?? DrawingBlendMode.SrcOver);
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case ArithmeticImageFilter arithmetic:
             {
-                using DrawingBitmap background = Evaluate(arithmetic.Background, source, deviceScale);
-                using DrawingBitmap foreground = Evaluate(arithmetic.Foreground, source, deviceScale);
+                using DrawingBitmap background = Evaluate(arithmetic.Background, source, deviceScale, layerOffset);
+                using DrawingBitmap foreground = Evaluate(arithmetic.Foreground, source, deviceScale, layerOffset);
                 DrawingBitmap output = ApplyArithmetic(foreground, background,
                     arithmetic.K1, arithmetic.K2, arithmetic.K3, arithmetic.K4);
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case PaintImageFilter paintFilter:
@@ -217,7 +232,7 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                     ? Model.ToDrawingColor(shimColor)
                     : DrawingColor.Empty;
                 output.Erase(color);
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case ShaderImageFilter shaderFilter:
@@ -227,7 +242,7 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                 {
                     var output = new DrawingBitmap(source.Info);
                     output.Erase(Model.ToDrawingColor(colorShader.Color));
-                    return Crop(output, filter, deviceScale);
+                    return Crop(output, filter, deviceScale, layerOffset);
                 }
                 //Reported through the model so the caller learns WHICH shader degraded
                 //  (a dropped feTurbulence reads differently from an unsupported
@@ -250,10 +265,11 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                 if (picture.Picture != null && Model != null)
                 {
                     using var canvas = new DrawingCanvas(output);
+                    if (layerOffset != Vector2.Zero) { canvas.Translate(layerOffset.X, layerOffset.Y); }
                     canvas.Scale(deviceScale);
                     Model.Draw(picture.Picture, canvas);
                 }
-                return Crop(output, filter, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             case ImageImageFilter image:
@@ -266,78 +282,13 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                     using (decoded)
                     using (var canvas = new DrawingCanvas(output))
                     {
+                        if (layerOffset != Vector2.Zero) { canvas.Translate(layerOffset.X, layerOffset.Y); }
                         canvas.Scale(deviceScale);
                         canvas.DrawBitmap(decoded, Model.ToDrawingRect(image.Src), Model.ToDrawingRect(image.Dst),
                             new DrawingSamplingOptions(DrawingFilterMode.Linear));
                     }
                 }
-                return Crop(output, filter, deviceScale);
-            }
-
-            case TileImageFilter tile:
-            {
-                UnsupportedPrimitive?.Invoke("feTile");
-                return Evaluate(tile.Input, source, deviceScale);
-            }
-
-            case DilateImageFilter dilate:
-            {
-                UnsupportedPrimitive?.Invoke("feMorphology (dilate)");
-                return Evaluate(dilate.Input, source, deviceScale);
-            }
-
-            case ErodeImageFilter erode:
-            {
-                UnsupportedPrimitive?.Invoke("feMorphology (erode)");
-                return Evaluate(erode.Input, source, deviceScale);
-            }
-
-            case DisplacementMapEffectImageFilter displacement:
-            {
-                UnsupportedPrimitive?.Invoke("feDisplacementMap");
-                return Evaluate(displacement.Input, source, deviceScale);
-            }
-
-            case MatrixConvolutionImageFilter convolution:
-            {
-                UnsupportedPrimitive?.Invoke("feConvolveMatrix");
-                return Evaluate(convolution.Input, source, deviceScale);
-            }
-
-            case DistantLitDiffuseImageFilter lit1:
-            {
-                UnsupportedPrimitive?.Invoke("feDiffuseLighting (distant)");
-                return Evaluate(lit1.Input, source, deviceScale);
-            }
-
-            case DistantLitSpecularImageFilter lit2:
-            {
-                UnsupportedPrimitive?.Invoke("feSpecularLighting (distant)");
-                return Evaluate(lit2.Input, source, deviceScale);
-            }
-
-            case PointLitDiffuseImageFilter lit3:
-            {
-                UnsupportedPrimitive?.Invoke("feDiffuseLighting (point)");
-                return Evaluate(lit3.Input, source, deviceScale);
-            }
-
-            case PointLitSpecularImageFilter lit4:
-            {
-                UnsupportedPrimitive?.Invoke("feSpecularLighting (point)");
-                return Evaluate(lit4.Input, source, deviceScale);
-            }
-
-            case SpotLitDiffuseImageFilter lit5:
-            {
-                UnsupportedPrimitive?.Invoke("feDiffuseLighting (spot)");
-                return Evaluate(lit5.Input, source, deviceScale);
-            }
-
-            case SpotLitSpecularImageFilter lit6:
-            {
-                UnsupportedPrimitive?.Invoke("feSpecularLighting (spot)");
-                return Evaluate(lit6.Input, source, deviceScale);
+                return Crop(output, filter, deviceScale, layerOffset);
             }
 
             default:
@@ -348,7 +299,85 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
         }
     }
 
-    private static DrawingBitmap Crop(DrawingBitmap bitmap, SKImageFilter filter, float deviceScale)
+    //feTile, feMorphology, feDisplacementMap, feConvolveMatrix, feTurbulence and the lighting
+    //  primitives: the inputs evaluated here, the pixels computed by the shared runner (which also
+    //  limits the result to the primitive's subregion)
+    private DrawingBitmap EvaluateManaged(SKImageFilter filter, DrawingBitmap source, float deviceScale, Vector2 layerOffset)
+    {
+        int width = source.Width, height = source.Height;
+        byte[] input = null, map = null;
+        if (SvgFilterPrimitiveRunner.HasInput(filter))
+        {
+            using DrawingBitmap evaluated = Evaluate(SvgFilterPrimitiveRunner.InputOf(filter), source, deviceScale, layerOffset);
+            input = ToRgba(evaluated);
+        }
+        if (filter is DisplacementMapEffectImageFilter displacement)
+        {
+            using DrawingBitmap evaluated = Evaluate(displacement.Displacement, source, deviceScale, layerOffset);
+            map = ToRgba(evaluated);
+        }
+
+        Matrix3x2 userToPixel = Matrix3x2.CreateScale(deviceScale) * Matrix3x2.CreateTranslation(layerOffset);
+        byte[] result = SvgFilterPrimitiveRunner.Apply(filter, input, map, width, height, userToPixel, Warning);
+
+        var output = new DrawingBitmap(source.Info);
+        FromRgba(result, output);
+        return output;
+    }
+
+    //A bitmap's pixels as tightly packed straight RGBA
+    private static byte[] ToRgba(DrawingBitmap bitmap)
+    {
+        int width = bitmap.Width, height = bitmap.Height;
+        var rgba = new byte[width * height * 4];
+        byte[] pixels = bitmap.PixelBuffer;
+        bool bgra = bitmap.IsBgra;
+        for (int y = 0; y < height; y++)
+        {
+            int row = y * bitmap.RowBytes;
+            if (!bgra)
+            {
+                Buffer.BlockCopy(pixels, row, rgba, y * width * 4, width * 4);
+                continue;
+            }
+            for (int x = 0; x < width; x++)
+            {
+                int s = row + (x * 4), d = ((y * width) + x) * 4;
+                rgba[d] = pixels[s + 2];
+                rgba[d + 1] = pixels[s + 1];
+                rgba[d + 2] = pixels[s];
+                rgba[d + 3] = pixels[s + 3];
+            }
+        }
+        return rgba;
+    }
+
+    //Tightly packed straight RGBA into a bitmap of the same size
+    private static void FromRgba(byte[] rgba, DrawingBitmap bitmap)
+    {
+        int width = bitmap.Width, height = bitmap.Height;
+        byte[] pixels = bitmap.PixelBuffer;
+        bool bgra = bitmap.IsBgra;
+        for (int y = 0; y < height; y++)
+        {
+            int row = y * bitmap.RowBytes;
+            if (!bgra)
+            {
+                Buffer.BlockCopy(rgba, y * width * 4, pixels, row, width * 4);
+                continue;
+            }
+            for (int x = 0; x < width; x++)
+            {
+                int s = ((y * width) + x) * 4, d = row + (x * 4);
+                pixels[d] = rgba[s + 2];
+                pixels[d + 1] = rgba[s + 1];
+                pixels[d + 2] = rgba[s];
+                pixels[d + 3] = rgba[s + 3];
+            }
+        }
+    }
+
+    private static DrawingBitmap Crop(DrawingBitmap bitmap, SKImageFilter filter, float deviceScale, Vector2 layerOffset)
     {
         SKRect? clip = filter switch
         {
@@ -365,10 +394,10 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
         };
         if (!clip.HasValue) { return bitmap; }
 
-        int left = Math.Max(0, (int)MathF.Floor(clip.Value.Left * deviceScale));
-        int top = Math.Max(0, (int)MathF.Floor(clip.Value.Top * deviceScale));
-        int right = Math.Min(bitmap.Width, (int)MathF.Ceiling(clip.Value.Right * deviceScale));
-        int bottom = Math.Min(bitmap.Height, (int)MathF.Ceiling(clip.Value.Bottom * deviceScale));
+        int left = Math.Max(0, (int)MathF.Floor((clip.Value.Left * deviceScale) + layerOffset.X));
+        int top = Math.Max(0, (int)MathF.Floor((clip.Value.Top * deviceScale) + layerOffset.Y));
+        int right = Math.Min(bitmap.Width, (int)MathF.Ceiling((clip.Value.Right * deviceScale) + layerOffset.X));
+        int bottom = Math.Min(bitmap.Height, (int)MathF.Ceiling((clip.Value.Bottom * deviceScale) + layerOffset.Y));
 
         byte[] pixels = bitmap.PixelBuffer;
         for (int y = 0; y < bitmap.Height; y++)

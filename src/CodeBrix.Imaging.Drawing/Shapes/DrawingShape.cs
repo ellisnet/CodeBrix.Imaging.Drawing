@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.Fills;
 using CodeBrix.Imaging.Drawing.Models;
 using CodeBrix.Imaging.Drawing.Paths;
+using CodeBrix.Imaging.Drawing.Rendering;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
 #else
@@ -115,6 +116,11 @@ public abstract class DrawingShape : DrawingElement
     /// <returns>The shape's bounds in calibrated drawing units; or <c>null</c> when unknown.</returns>
     public virtual RectangleF? GetBounds() => null;
 
+    //What a shape drawing a loaded document (an SVG element) reports about the document, one
+    //  line each, for the session's reports (DrawingSession.ReportsDocumentWarnings); null for
+    //  every other shape
+    internal virtual IReadOnlyList<string> GetDocumentReports() => null;
+
     internal override RectangleF? GetLocalBounds() => GetBounds();
 
     /// <summary>
@@ -213,6 +219,13 @@ public abstract class DrawingShape : DrawingElement
         SKPaint paint = CreateFillPaint(color);
         if (fill != null)
         {
+            //The flat look paints a fill in its representative colour (a gradient's average)
+            System.Numerics.Vector4? flat = SceneLook.Current?.Paint.Kind == SessionPaintKind.Flat ? LookColors.Representative(fill) : null;
+            if (flat.HasValue)
+            {
+                paint.Color = GraphicsInterop.ToGraphics(LookColors.ToColor(flat.Value));
+                return paint;
+            }
             paint.Color = SKColors.Black;
             //A fresh shader per paint, so a fill never holds a backend resource. The paint keeps
             //  its own reference to it (the native engine counts references), so this handle is

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.Animation;
 using CodeBrix.Imaging.Drawing.Effects;
+using CodeBrix.Imaging.Drawing.Fills;
 using CodeBrix.Imaging.Drawing.Formations;
 using CodeBrix.Imaging.Drawing.Paths;
 using CodeBrix.Imaging.Drawing.Shapes;
@@ -85,12 +86,13 @@ public sealed class DrawingAnimations
     /// <see cref="AnimatedProperty.ScaleY"/> or <see cref="AnimatedProperty.Opacity"/>; a path
     /// shape's <see cref="AnimatedProperty.TrimStart"/>, <see cref="AnimatedProperty.TrimEnd"/>,
     /// <see cref="AnimatedProperty.TrimOffset"/> or <see cref="AnimatedProperty.MorphFraction"/>
-    /// (fractions clamped to 0..1); a sprite's <see cref="AnimatedProperty.FrameIndex"/> (rounded
+    /// (fractions clamped to 0..1; MorphFraction also on a stroke-level transition's
+    /// <see cref="BrushStrokesShape"/>); a sprite's <see cref="AnimatedProperty.FrameIndex"/> (rounded
     /// down); a text block's <see cref="AnimatedProperty.RevealFraction"/> (clamped to 0..1) or
     /// <see cref="AnimatedProperty.RevealCount"/> (negative counts as 0); or the element's effects'
     /// <see cref="AnimatedProperty.BlurRadius"/>, <see cref="AnimatedProperty.ShadowBlurRadius"/> or
     /// <see cref="AnimatedProperty.GlowRadius"/> (negative values count as 0; an element without
-    /// effects gets them).
+    /// effects gets them); or a brushstroke's <see cref="AnimatedProperty.Progress"/> (clamped to 0..1).
     /// </summary>
     /// <param name="element">The element (a shape, stroke or group).</param>
     /// <param name="property">The property.</param>
@@ -102,30 +104,38 @@ public sealed class DrawingAnimations
     {
         if (element == null) { throw new ArgumentNullException(nameof(element)); }
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
-        Action<double> apply = property switch
+        return Add(new AnimationBinding(element, property, ElementFloatSetter(element, property, track.Evaluate)));
+    }
+
+    //What every float property of an element is set by, from a value source
+    private static Action<double> ElementFloatSetter(DrawingElement element, AnimatedProperty property, Func<double, float> valueAt)
+        => property switch
         {
-            AnimatedProperty.Opacity => t => element.Opacity = ClampOpacity(track.Evaluate(t)),
-            AnimatedProperty.TrimStart => PathSetter(element, property, track, (shape, v) => shape.TrimStart = ClampOpacity(v)),
-            AnimatedProperty.TrimEnd => PathSetter(element, property, track, (shape, v) => shape.TrimEnd = ClampOpacity(v)),
-            AnimatedProperty.TrimOffset => PathSetter(element, property, track, (shape, v) => shape.TrimOffset = Single.IsFinite(v) ? v : 0f),
+            AnimatedProperty.Opacity => t => element.Opacity = ClampOpacity(valueAt(t)),
+            AnimatedProperty.TrimStart => PathSetter(element, property, valueAt, (shape, v) => shape.TrimStart = ClampOpacity(v)),
+            AnimatedProperty.TrimEnd => PathSetter(element, property, valueAt, (shape, v) => shape.TrimEnd = ClampOpacity(v)),
+            AnimatedProperty.TrimOffset => PathSetter(element, property, valueAt, (shape, v) => shape.TrimOffset = Single.IsFinite(v) ? v : 0f),
             AnimatedProperty.MorphFraction => element is PathShape { Morph: not null }
-                ? PathSetter(element, property, track, (shape, v) => shape.MorphFraction = ClampOpacity(v))
-                : throw WrongTarget(property, "a path shape made from a PathMorph"),
+                ? PathSetter(element, property, valueAt, (shape, v) => shape.MorphFraction = ClampOpacity(v))
+                : element is BrushStrokesShape { Transition: not null } strokes
+                    ? t => strokes.MorphFraction = ClampOpacity(valueAt(t))
+                    : throw WrongTarget(property, "a path shape made from a PathMorph or a stroke-level transition (a BrushStrokesShape made from a BrushStrokeMorph)"),
             AnimatedProperty.FrameIndex => element is SpriteShape sprite
-                ? t => sprite.FrameIndex = FrameOf(track.Evaluate(t))
+                ? t => sprite.FrameIndex = FrameOf(valueAt(t))
                 : throw WrongTarget(property, "a sprite shape"),
             AnimatedProperty.BlurRadius or AnimatedProperty.ShadowBlurRadius or AnimatedProperty.GlowRadius
-                => EffectFloatSetter(property, track, () => element.Effects, value => element.Effects = value),
+                => EffectFloatSetter(property, valueAt, () => element.Effects, value => element.Effects = value),
             AnimatedProperty.RevealFraction => element is TextBlockShape fractionBlock
-                ? t => fractionBlock.RevealFraction = ClampOpacity(track.Evaluate(t))
+                ? t => fractionBlock.RevealFraction = ClampOpacity(valueAt(t))
                 : throw WrongTarget(property, "a text block shape"),
             AnimatedProperty.RevealCount => element is TextBlockShape countBlock
-                ? t => countBlock.RevealCount = NonNegative(track.Evaluate(t))
+                ? t => countBlock.RevealCount = NonNegative(valueAt(t))
                 : throw WrongTarget(property, "a text block shape"),
-            _ => FloatTransformSetter(property, track, () => element.Transform, value => element.Transform = value),
+            AnimatedProperty.Progress => element is BrushStrokeShape brushStroke
+                ? t => brushStroke.Progress = ClampOpacity(valueAt(t))
+                : throw WrongTarget(property, "a brushstroke shape"),
+            _ => FloatTransformSetter(property, valueAt, () => element.Transform, value => element.Transform = value),
         };
-        return Add(new AnimationBinding(element, property, apply));
-    }
 
     /// <summary>
     /// Binds a point track to an element's <see cref="AnimatedProperty.Position"/>,
@@ -142,11 +152,14 @@ public sealed class DrawingAnimations
     {
         if (element == null) { throw new ArgumentNullException(nameof(element)); }
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
-        Action<double> apply = property == AnimatedProperty.ShadowOffset
-            ? t => element.Effects = (element.Effects ?? DrawingEffects.None).WithShadowOffset(FinitePoint(track.Evaluate(t)))
-            : PointTransformSetter(property, track, () => element.Transform, value => element.Transform = value);
-        return Add(new AnimationBinding(element, property, apply));
+        return Add(new AnimationBinding(element, property, ElementPointSetter(element, property, track.Evaluate)));
     }
+
+    //What every point property of an element is set by, from a value source
+    private static Action<double> ElementPointSetter(DrawingElement element, AnimatedProperty property, Func<double, PointF> valueAt)
+        => property == AnimatedProperty.ShadowOffset
+            ? t => element.Effects = (element.Effects ?? DrawingEffects.None).WithShadowOffset(FinitePoint(valueAt(t)))
+            : PointTransformSetter(property, valueAt, () => element.Transform, value => element.Transform = value);
 
     /// <summary>
     /// Binds a color track to an image's or sprite's <see cref="AnimatedProperty.Tint"/>, a group's
@@ -165,23 +178,48 @@ public sealed class DrawingAnimations
     {
         if (element == null) { throw new ArgumentNullException(nameof(element)); }
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
-        Action<double> apply = property switch
+        return Add(new AnimationBinding(element, property, ElementColorSetter(element, property, track.Evaluate)));
+    }
+
+    /// <summary>
+    /// Binds a color computed by a function of the time - a mix in a perceptual space
+    /// (<see cref="ColorMix"/>), a color read from a picture or a cue, anything a keyframe track
+    /// does not express - to every color property a <see cref="KeyframeTrack{T}"/> of colors binds to
+    /// on an element: an image's or sprite's <see cref="AnimatedProperty.Tint"/>, a group's
+    /// <see cref="AnimatedProperty.Color"/>, or its effects' <see cref="AnimatedProperty.ShadowColor"/>
+    /// or <see cref="AnimatedProperty.GlowColor"/>. Write the function as a pure function of the
+    /// time, so any frame renders the same in any order.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    /// <param name="property">The property.</param>
+    /// <param name="valueAt">Returns the color at a time.</param>
+    /// <returns>The binding.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the property does not take a color on this element.</exception>
+    public AnimationBinding Bind(DrawingElement element, AnimatedProperty property, Func<double, Color> valueAt)
+    {
+        if (element == null) { throw new ArgumentNullException(nameof(element)); }
+        if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
+        return Add(new AnimationBinding(element, property, ElementColorSetter(element, property, valueAt)));
+    }
+
+    //What every color property of an element is set by, from a value source
+    private static Action<double> ElementColorSetter(DrawingElement element, AnimatedProperty property, Func<double, Color> valueAt)
+        => property switch
         {
             AnimatedProperty.Tint => element switch
             {
-                ImageShape image => t => image.Tint = track.Evaluate(t),
-                SpriteShape sprite => t => sprite.Tint = track.Evaluate(t),
+                ImageShape image => t => image.Tint = valueAt(t),
+                SpriteShape sprite => t => sprite.Tint = valueAt(t),
                 _ => throw WrongTarget(property, "an image or sprite shape"),
             },
             AnimatedProperty.Color => element is DrawingGroup group
-                ? t => group.ContentColor = track.Evaluate(t)
+                ? t => group.ContentColor = valueAt(t)
                 : throw WrongTarget(property, "a group"),
             AnimatedProperty.ShadowColor or AnimatedProperty.GlowColor
-                => EffectColorSetter(property, track, () => element.Effects, value => element.Effects = value),
+                => EffectColorSetter(property, valueAt, () => element.Effects, value => element.Effects = value),
             _ => throw WrongTrack(property, "color (on an element)"),
         };
-        return Add(new AnimationBinding(element, property, apply));
-    }
 
     /// <summary>
     /// Moves an element along a path: on every apply its <see cref="DrawingElement.Transform"/>
@@ -609,13 +647,36 @@ public sealed class DrawingAnimations
     {
         if (group == null) { throw new ArgumentNullException(nameof(group)); }
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
+        return Add(new AnimationBinding(group, property, GroupColorSetter(group, property, track.Evaluate)));
+    }
+
+    /// <summary>
+    /// Binds a color computed by a function of the time to a group's
+    /// <see cref="AnimatedProperty.Color"/> (<see cref="DrawingGroup.ContentColor"/>), or to its
+    /// effects' <see cref="AnimatedProperty.ShadowColor"/> or <see cref="AnimatedProperty.GlowColor"/> -
+    /// the function form of <see cref="Bind(DrawingGroup, AnimatedProperty, KeyframeTrack{Color})"/>.
+    /// </summary>
+    /// <param name="group">The group.</param>
+    /// <param name="property">The property.</param>
+    /// <param name="valueAt">Returns the color at a time.</param>
+    /// <returns>The binding.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the property does not take a color on a group.</exception>
+    public AnimationBinding Bind(DrawingGroup group, AnimatedProperty property, Func<double, Color> valueAt)
+    {
+        if (group == null) { throw new ArgumentNullException(nameof(group)); }
+        if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
+        return Add(new AnimationBinding(group, property, GroupColorSetter(group, property, valueAt)));
+    }
+
+    private static Action<double> GroupColorSetter(DrawingGroup group, AnimatedProperty property, Func<double, Color> valueAt)
+    {
         if (property == AnimatedProperty.ShadowColor || property == AnimatedProperty.GlowColor)
         {
-            return Add(new AnimationBinding(group, property,
-                EffectColorSetter(property, track, () => group.Effects, value => group.Effects = value)));
+            return EffectColorSetter(property, valueAt, () => group.Effects, value => group.Effects = value);
         }
         if (property != AnimatedProperty.Color) { throw WrongTrack(property, "color"); }
-        return Add(new AnimationBinding(group, property, t => group.ContentColor = track.Evaluate(t)));
+        return t => group.ContentColor = valueAt(t);
     }
 
     /// <summary>
@@ -640,8 +701,8 @@ public sealed class DrawingAnimations
         {
             AnimatedProperty.Opacity => t => layer.Opacity = ClampOpacity(track.Evaluate(t)),
             AnimatedProperty.BlurRadius or AnimatedProperty.ShadowBlurRadius or AnimatedProperty.GlowRadius
-                => EffectFloatSetter(property, track, () => layer.Effects, value => layer.Effects = value),
-            _ => FloatTransformSetter(property, track, () => layer.Transform, value => layer.Transform = value),
+                => EffectFloatSetter(property, track.Evaluate, () => layer.Effects, value => layer.Effects = value),
+            _ => FloatTransformSetter(property, track.Evaluate, () => layer.Transform, value => layer.Transform = value),
         };
         return Add(new AnimationBinding(layer, property, apply));
     }
@@ -663,7 +724,7 @@ public sealed class DrawingAnimations
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
         Action<double> apply = property == AnimatedProperty.ShadowOffset
             ? t => layer.Effects = (layer.Effects ?? DrawingEffects.None).WithShadowOffset(FinitePoint(track.Evaluate(t)))
-            : PointTransformSetter(property, track, () => layer.Transform, value => layer.Transform = value);
+            : PointTransformSetter(property, track.Evaluate, () => layer.Transform, value => layer.Transform = value);
         return Add(new AnimationBinding(layer, property, apply));
     }
 
@@ -682,13 +743,37 @@ public sealed class DrawingAnimations
     {
         if (layer == null) { throw new ArgumentNullException(nameof(layer)); }
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
+        return Add(new AnimationBinding(layer, property, LayerColorSetter(layer, property, track.Evaluate)));
+    }
+
+    /// <summary>
+    /// Binds a color computed by a function of the time to a layer's
+    /// <see cref="AnimatedProperty.Color"/> (<see cref="DrawingLayer.Color"/>; each change redraws
+    /// the layer), or to its effects' <see cref="AnimatedProperty.ShadowColor"/> or
+    /// <see cref="AnimatedProperty.GlowColor"/> - the function form of
+    /// <see cref="Bind(DrawingLayer, AnimatedProperty, KeyframeTrack{Color})"/>.
+    /// </summary>
+    /// <param name="layer">The layer.</param>
+    /// <param name="property">The property.</param>
+    /// <param name="valueAt">Returns the color at a time.</param>
+    /// <returns>The binding.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the property does not take a color on a layer.</exception>
+    public AnimationBinding Bind(DrawingLayer layer, AnimatedProperty property, Func<double, Color> valueAt)
+    {
+        if (layer == null) { throw new ArgumentNullException(nameof(layer)); }
+        if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
+        return Add(new AnimationBinding(layer, property, LayerColorSetter(layer, property, valueAt)));
+    }
+
+    private static Action<double> LayerColorSetter(DrawingLayer layer, AnimatedProperty property, Func<double, Color> valueAt)
+    {
         if (property == AnimatedProperty.ShadowColor || property == AnimatedProperty.GlowColor)
         {
-            return Add(new AnimationBinding(layer, property,
-                EffectColorSetter(property, track, () => layer.Effects, value => layer.Effects = value)));
+            return EffectColorSetter(property, valueAt, () => layer.Effects, value => layer.Effects = value);
         }
         if (property != AnimatedProperty.Color) { throw WrongTrack(property, "color"); }
-        return Add(new AnimationBinding(layer, property, t => layer.Color = track.Evaluate(t)));
+        return t => layer.Color = valueAt(t);
     }
 
     /// <summary>
@@ -709,6 +794,27 @@ public sealed class DrawingAnimations
         if (track == null) { throw new ArgumentNullException(nameof(track)); }
         if (property != AnimatedProperty.IsVisible) { throw WrongTrack(property, "bool"); }
         return Add(new AnimationBinding(layer, property, t => layer.IsVisible = track.Evaluate(t)));
+    }
+
+    /// <summary>
+    /// Binds an on/off value computed by a function of the time to a layer's
+    /// <see cref="AnimatedProperty.IsVisible"/> (<see cref="DrawingLayer.IsVisible"/>) - the
+    /// function form of <see cref="Bind(DrawingLayer, AnimatedProperty, KeyframeTrack{bool})"/>
+    /// (for example a blink: <c>t =&gt; (int)(t * 4) % 2 == 0</c>). For a fixed span, a layer's
+    /// <see cref="DrawingLayer.StartTime"/> and <see cref="DrawingLayer.EndTime"/> need no binding.
+    /// </summary>
+    /// <param name="layer">The layer.</param>
+    /// <param name="property">The property: <see cref="AnimatedProperty.IsVisible"/>.</param>
+    /// <param name="valueAt">Returns whether the layer is shown at a time.</param>
+    /// <returns>The binding.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the property is not <see cref="AnimatedProperty.IsVisible"/>.</exception>
+    public AnimationBinding Bind(DrawingLayer layer, AnimatedProperty property, Func<double, bool> valueAt)
+    {
+        if (layer == null) { throw new ArgumentNullException(nameof(layer)); }
+        if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
+        if (property != AnimatedProperty.IsVisible) { throw WrongTrack(property, "bool"); }
+        return Add(new AnimationBinding(layer, property, t => layer.IsVisible = valueAt(t)));
     }
 
     /// <summary>
@@ -814,8 +920,12 @@ public sealed class DrawingAnimations
     /// a keyframe track does not express - to an element's <see cref="AnimatedProperty.Rotation"/>,
     /// <see cref="AnimatedProperty.Scale"/>, <see cref="AnimatedProperty.ScaleX"/>,
     /// <see cref="AnimatedProperty.ScaleY"/> or <see cref="AnimatedProperty.Opacity"/>, replacing
-    /// or combining as <paramref name="mode"/> says. Write the function as a pure function of the
-    /// time, so any frame renders the same in any order.
+    /// or combining as <paramref name="mode"/> says; with <see cref="BindingMode.Replace"/> also to
+    /// every other float property a float track binds to (see
+    /// <see cref="Bind(DrawingElement, AnimatedProperty, KeyframeTrack{float})"/>: trims, morph
+    /// fraction, frame index, reveals, effect radii, a brushstroke's progress), with the same
+    /// clamping. Write the function as a pure function of the time, so any frame renders the same
+    /// in any order.
     /// </summary>
     /// <param name="element">The element (a shape, stroke or group).</param>
     /// <param name="property">The property.</param>
@@ -830,13 +940,19 @@ public sealed class DrawingAnimations
         if (element == null) { throw new ArgumentNullException(nameof(element)); }
         if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
         CheckMode(mode);
+        if (mode == BindingMode.Replace && !IsCombinable(property, false))
+        {
+            return Add(new AnimationBinding(element, property, ElementFloatSetter(element, property, valueAt)));
+        }
         return BindSlots(element, property, mode, ElementSlots(element, property, false), valueAt, null);
     }
 
     /// <summary>
     /// Binds a point computed by a function of the time to an element's
     /// <see cref="AnimatedProperty.Position"/> or <see cref="AnimatedProperty.Scale"/> (X and Y),
-    /// replacing or combining as <paramref name="mode"/> says.
+    /// replacing or combining as <paramref name="mode"/> says; with <see cref="BindingMode.Replace"/>
+    /// also to its <see cref="AnimatedProperty.Anchor"/> or its effects'
+    /// <see cref="AnimatedProperty.ShadowOffset"/>, as a point track binds.
     /// </summary>
     /// <param name="element">The element (a shape, stroke or group).</param>
     /// <param name="property">The property.</param>
@@ -851,6 +967,10 @@ public sealed class DrawingAnimations
         if (element == null) { throw new ArgumentNullException(nameof(element)); }
         if (valueAt == null) { throw new ArgumentNullException(nameof(valueAt)); }
         CheckMode(mode);
+        if (mode == BindingMode.Replace && !IsCombinable(property, true))
+        {
+            return Add(new AnimationBinding(element, property, ElementPointSetter(element, property, valueAt)));
+        }
         return BindSlots(element, property, mode, ElementSlots(element, property, true), null, valueAt);
     }
 
@@ -1047,33 +1167,41 @@ public sealed class DrawingAnimations
 
     private static float ClampOpacity(float value) => Single.IsNaN(value) ? 0f : Math.Clamp(value, 0f, 1f);
 
-    private static Action<double> FloatTransformSetter(AnimatedProperty property, KeyframeTrack<float> track,
+    private static Action<double> FloatTransformSetter(AnimatedProperty property, Func<double, float> valueAt,
         Func<DrawingTransform> get, Action<DrawingTransform> set)
         => property switch
         {
-            AnimatedProperty.Rotation => t => set(get().WithRotation(track.Evaluate(t))),
-            AnimatedProperty.Scale => t => set(get().WithScale(track.Evaluate(t))),
-            AnimatedProperty.ScaleX => t => { DrawingTransform current = get(); set(current.WithScale(track.Evaluate(t), current.ScaleY)); },
-            AnimatedProperty.ScaleY => t => { DrawingTransform current = get(); set(current.WithScale(current.ScaleX, track.Evaluate(t))); },
+            AnimatedProperty.Rotation => t => set(get().WithRotation(valueAt(t))),
+            AnimatedProperty.Scale => t => set(get().WithScale(valueAt(t))),
+            AnimatedProperty.ScaleX => t => { DrawingTransform current = get(); set(current.WithScale(valueAt(t), current.ScaleY)); },
+            AnimatedProperty.ScaleY => t => { DrawingTransform current = get(); set(current.WithScale(current.ScaleX, valueAt(t))); },
             _ => throw WrongTrack(property, "float"),
         };
 
-    private static Action<double> PointTransformSetter(AnimatedProperty property, KeyframeTrack<PointF> track,
+    private static Action<double> PointTransformSetter(AnimatedProperty property, Func<double, PointF> valueAt,
         Func<DrawingTransform> get, Action<DrawingTransform> set)
         => property switch
         {
-            AnimatedProperty.Position => t => set(get().WithTranslation(track.Evaluate(t))),
-            AnimatedProperty.Anchor => t => set(get().WithAnchor(track.Evaluate(t))),
-            AnimatedProperty.Scale => t => { PointF scale = track.Evaluate(t); set(get().WithScale(scale.X, scale.Y)); },
+            AnimatedProperty.Position => t => set(get().WithTranslation(valueAt(t))),
+            AnimatedProperty.Anchor => t => set(get().WithAnchor(valueAt(t))),
+            AnimatedProperty.Scale => t => { PointF scale = valueAt(t); set(get().WithScale(scale.X, scale.Y)); },
             _ => throw WrongTrack(property, "point"),
         };
 
-    private static Action<double> PathSetter(DrawingElement element, AnimatedProperty property, KeyframeTrack<float> track,
+    private static Action<double> PathSetter(DrawingElement element, AnimatedProperty property, Func<double, float> valueAt,
         Action<PathShape, float> set)
     {
         if (element is not PathShape shape) { throw WrongTarget(property, "a path shape"); }
-        return t => set(shape, track.Evaluate(t));
+        return t => set(shape, valueAt(t));
     }
+
+    //True for the properties a combining binding (Add or Multiply) can take - the transform's
+    //  numeric parts and the opacity
+    private static bool IsCombinable(AnimatedProperty property, bool point)
+        => point
+            ? property == AnimatedProperty.Position || property == AnimatedProperty.Scale
+            : property == AnimatedProperty.Rotation || property == AnimatedProperty.Scale || property == AnimatedProperty.ScaleX
+                || property == AnimatedProperty.ScaleY || property == AnimatedProperty.Opacity;
 
     private static int FrameOf(float value)
     {
@@ -1089,20 +1217,20 @@ public sealed class DrawingAnimations
     private static PointF FinitePoint(PointF point)
         => new PointF(Single.IsFinite(point.X) ? point.X : 0f, Single.IsFinite(point.Y) ? point.Y : 0f);
 
-    private static Action<double> EffectFloatSetter(AnimatedProperty property, KeyframeTrack<float> track,
+    private static Action<double> EffectFloatSetter(AnimatedProperty property, Func<double, float> valueAt,
         Func<DrawingEffects> get, Action<DrawingEffects> set)
         => property switch
         {
-            AnimatedProperty.BlurRadius => t => set((get() ?? DrawingEffects.None).WithBlurRadius(Radius(track.Evaluate(t)))),
-            AnimatedProperty.ShadowBlurRadius => t => set((get() ?? DrawingEffects.None).WithShadowBlurRadius(Radius(track.Evaluate(t)))),
-            _ => t => set((get() ?? DrawingEffects.None).WithGlowRadius(Radius(track.Evaluate(t)))),
+            AnimatedProperty.BlurRadius => t => set((get() ?? DrawingEffects.None).WithBlurRadius(Radius(valueAt(t)))),
+            AnimatedProperty.ShadowBlurRadius => t => set((get() ?? DrawingEffects.None).WithShadowBlurRadius(Radius(valueAt(t)))),
+            _ => t => set((get() ?? DrawingEffects.None).WithGlowRadius(Radius(valueAt(t)))),
         };
 
-    private static Action<double> EffectColorSetter(AnimatedProperty property, KeyframeTrack<Color> track,
+    private static Action<double> EffectColorSetter(AnimatedProperty property, Func<double, Color> valueAt,
         Func<DrawingEffects> get, Action<DrawingEffects> set)
         => property == AnimatedProperty.ShadowColor
-            ? t => set((get() ?? DrawingEffects.None).WithShadowColor(track.Evaluate(t)))
-            : t => set((get() ?? DrawingEffects.None).WithGlowColor(track.Evaluate(t)));
+            ? t => set((get() ?? DrawingEffects.None).WithShadowColor(valueAt(t)))
+            : t => set((get() ?? DrawingEffects.None).WithGlowColor(valueAt(t)));
 
     private static ArgumentException WrongTarget(AnimatedProperty property, string target)
         => new ArgumentException($"{property} can only be bound on {target}.", nameof(property));

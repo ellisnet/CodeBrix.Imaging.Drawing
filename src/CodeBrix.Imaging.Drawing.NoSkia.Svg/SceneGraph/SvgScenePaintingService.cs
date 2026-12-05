@@ -161,6 +161,7 @@ internal static class SvgScenePaintingService
 
             case SvgLinearGradientServer svgLinearGradientServer:
                 {
+                    svgLinearGradientServer = GetAcyclicGradient(svgLinearGradientServer, svgVisualElement);
                     var colorInterpolation = GetColorInterpolation(svgLinearGradientServer);
                     var isLinearRgb = colorInterpolation == SvgColorInterpolation.LinearRGB;
                     var skColorSpace = isLinearRgb ? SKColorSpace.SrgbLinear : SKColorSpace.Srgb;
@@ -183,6 +184,7 @@ internal static class SvgScenePaintingService
 
             case SvgRadialGradientServer svgRadialGradientServer:
                 {
+                    svgRadialGradientServer = GetAcyclicGradient(svgRadialGradientServer, svgVisualElement);
                     var colorInterpolation = GetColorInterpolation(svgRadialGradientServer);
                     var isLinearRgb = colorInterpolation == SvgColorInterpolation.LinearRGB;
                     var skColorSpace = isLinearRgb ? SKColorSpace.SrgbLinear : SKColorSpace.Srgb;
@@ -361,17 +363,111 @@ internal static class SvgScenePaintingService
         }
     }
 
+    // The gradient and the gradients it inherits from through xlink:href, in order, ending before
+    // the first repeat (a reference cycle ends the chain there, as browsers and resvg treat it).
+    //was previously: do { add; next } while (next is not null && next != svgGradientServer), which
+    // only stopped when the chain came back to its first gradient - A -> B -> C -> B never ended.
     private static List<SvgGradientServer> GetLinkedGradientServers(SvgGradientServer svgGradientServer, SvgVisualElement svgVisualElement)
     {
-        var gradientServers = new List<SvgGradientServer>();
-        var currentGradientServer = svgGradientServer;
-        do
-        {
-            gradientServers.Add(currentGradientServer);
-            currentGradientServer = SvgDeferredPaintServer.TryGet<SvgGradientServer>(currentGradientServer.InheritGradient, svgVisualElement);
-        } while (currentGradientServer is not null && currentGradientServer != svgGradientServer);
-
+        GetGradientChain(svgGradientServer, svgVisualElement, out var gradientServers);
         return gradientServers;
+    }
+
+    // Walks the xlink:href chain with a visited set; true when it closes a cycle. Only the flat
+    // href attribute and the deferred-server lookup are used, never the gradient property getters.
+    internal static bool GetGradientChain(SvgGradientServer svgGradientServer, SvgVisualElement svgVisualElement, out List<SvgGradientServer> chain)
+    {
+        chain = new List<SvgGradientServer>();
+        var visited = new HashSet<SvgGradientServer>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        for (var current = svgGradientServer;
+             current is not null;
+             current = SvgDeferredPaintServer.TryGet<SvgGradientServer>(current.InheritGradient, svgVisualElement))
+        {
+            if (!visited.Add(current))
+            {
+                return true;
+            }
+
+            chain.Add(current);
+        }
+
+        return false;
+    }
+
+    // A gradient whose xlink:href chain closes a cycle cannot be read through the CodeBrix.SvgParse
+    // gradient properties: each property's fallback reads the same property of the referenced
+    // gradient, so on a cycle the getters recurse until the stack overflows. Such a gradient is
+    // replaced by a detached copy that carries what the chain provides up to the repeat - the first
+    // value of each attribute along the chain and the first stops found - and no href, which is what
+    // browsers and the resvg test suite render (the cyclic link is ignored). Gradients without a cycle
+    // are returned unchanged.
+    internal static T GetAcyclicGradient<T>(T svgGradientServer, SvgVisualElement svgVisualElement)
+        where T : SvgGradientServer
+    {
+        if (!GetGradientChain(svgGradientServer, svgVisualElement, out var chain) ||
+            svgGradientServer.DeepCopy() is not T flattened)
+        {
+            return svgGradientServer;
+        }
+
+        // Vendoring change: SvgElement.Attributes is internal to CodeBrix.SvgParse
+        // (InternalsVisibleTo covers only the original CodeBrix.SkiaSvg assembly), so the
+        // attribute collections are reached through the reflection shim in SvgParseInternalsShim.cs instead.
+        SvgParseInternals.GetAttributes(flattened).Remove("href");
+        for (var i = 1; i < chain.Count; i++)
+        {
+            foreach (var attribute in SvgParseInternals.GetAttributes(chain[i]))
+            {
+                if (attribute.Key is "href" or "id" || SvgParseInternals.GetAttributes(flattened).ContainsKey(attribute.Key))
+                {
+                    continue;
+                }
+
+                SvgParseInternals.GetAttributes(flattened)[attribute.Key] = attribute.Value;
+            }
+        }
+
+        if (!HasGradientStops(flattened))
+        {
+            foreach (var gradient in chain)
+            {
+                if (!HasGradientStops(gradient))
+                {
+                    continue;
+                }
+
+                foreach (var child in gradient.Children)
+                {
+                    if (child is SvgGradientStop)
+                    {
+                        flattened.Children.Add(child.DeepCopy());
+                    }
+                }
+
+                break;
+            }
+        }
+
+        // Inherited properties (color-interpolation, currentColor) still resolve through the
+        // original gradient's ancestors; the copy is not added to the document.
+        // Vendoring change: SvgElement._parent is internal to CodeBrix.SvgParse
+        // (InternalsVisibleTo covers only the original CodeBrix.SkiaSvg assembly), so the
+        // field is set through the reflection shim in SvgParseInternalsShim.cs instead.
+        SvgParseInternals.SetParent(flattened, svgGradientServer.Parent);
+        return flattened;
+    }
+
+    private static bool HasGradientStops(SvgGradientServer svgGradientServer)
+    {
+        foreach (var child in svgGradientServer.Children)
+        {
+            if (child is SvgGradientStop)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void GetStops(
@@ -739,7 +835,35 @@ internal static class SvgScenePaintingService
             : SKShader.CreateTwoPointConicalGradient(skFocal, 0f, skCenter, radius, skColorsF, skColorSpace, skColorPos, shaderTileMode);
     }
 
+    // A pattern whose content is painted (directly or through other resources) with the same
+    // pattern is a reference cycle: the inner reference is invalid, so it yields no shader and the
+    // paint falls back to its fallback colour, or to none (what the resvg test suite shows).
+    //was previously: CreatePatternShader compiled the content unguarded, so such a pattern
+    // recursed until the stack overflowed and the process ended.
     private static SKShader CreatePatternShader(
+        SvgPatternServer svgPatternServer,
+        SKRect skBounds,
+        SvgVisualElement svgVisualElement,
+        float opacity,
+        ISvgAssetLoader assetLoader,
+        DrawAttributes ignoreAttributes)
+    {
+        if (!SvgSceneReferenceGuard.TryEnter(svgPatternServer))
+        {
+            return null;
+        }
+
+        try
+        {
+            return CreatePatternShaderCore(svgPatternServer, skBounds, svgVisualElement, opacity, assetLoader, ignoreAttributes);
+        }
+        finally
+        {
+            SvgSceneReferenceGuard.Exit(svgPatternServer);
+        }
+    }
+
+    private static SKShader CreatePatternShaderCore(
         SvgPatternServer svgPatternServer,
         SKRect skBounds,
         SvgVisualElement svgVisualElement,

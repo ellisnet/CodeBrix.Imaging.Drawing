@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 using CodeBrix.Imaging.Fonts;
+using CodeBrix.Imaging.Fonts.Unicode;
 
 namespace CodeBrix.Imaging.Drawing.Text;
 
@@ -32,6 +34,200 @@ internal static class TextShaping
 
         /// <summary>Whether every character in it is a space a line may break after (not a no-break space).</summary>
         public bool IsBreakingSpace;
+
+        /// <summary>
+        /// Whole-paragraph shaping only: the glyphs the run's shaping gave the cluster, each placed
+        /// from the cluster's pen start; <c>null</c> for per-cluster shaping.
+        /// </summary>
+        public PlacedGlyph[] Glyphs;
+    }
+
+    /// <summary>One glyph of a cluster shaped with its whole run: its id and its place from the cluster's pen start.</summary>
+    internal struct PlacedGlyph
+    {
+        /// <summary>The glyph's id in the run's font.</summary>
+        public ushort GlyphId;
+
+        /// <summary>The glyph origin's distance right of the cluster's pen start (positioning included).</summary>
+        public float Dx;
+
+        /// <summary>The glyph origin's distance below the baseline (y down; a mark's vertical placement).</summary>
+        public float Dy;
+
+        /// <summary>The character the glyph was laid out for (what a missing glyph's box is sized by).</summary>
+        public int CodePoint;
+    }
+
+    /// <summary>
+    /// Whole-paragraph shaping: shapes part of a text as ONE run, in the direction of its first
+    /// strong character (a run that mixes directions is not reordered), and keeps every glyph the
+    /// shaping produced with the cluster it belongs to. Clusters follow the shaper's glyph-to-text
+    /// map, widened to whole graphemes (a base and its combining marks are one cluster; characters
+    /// a ligature covers belong to it), and come out in TEXT order.
+    /// </summary>
+    /// <param name="font">The font, already at its size.</param>
+    /// <param name="text">The whole text.</param>
+    /// <param name="start">Where the run starts.</param>
+    /// <param name="length">How many characters it covers.</param>
+    /// <param name="kerning">Whether to kern.</param>
+    /// <param name="clusters">Receives the clusters, in text order, with indices into <paramref name="text"/>.</param>
+    /// <returns><c>true</c> when the run was shaped right to left (its clusters are then drawn in reverse text order).</returns>
+    public static bool ShapeWhole(Font font, string text, int start, int length, bool kerning, List<Cluster> clusters)
+    {
+        if (length <= 0) { return false; }
+        string segment = text.Substring(start, length);
+        bool rightToLeft = IsFirstStrongRightToLeft(segment);
+        //Shaped at ONE dot per inch, where the font stack's own layout units come out unscaled:
+        //  a glyph's layout width (its advance, a tab's stop included) times 72 is then exactly the
+        //  width per-cluster shaping measures at 72 DPI, and the pen the layout accumulates can be
+        //  re-added in the same float order, so each glyph's own placement is recovered exactly
+        //  (subtracting the layout's absolute positions would carry its rounding at large x)
+        var options = new TextOptions(font)
+        {
+            Dpi = 1f,
+            KerningMode = ModeOf(kerning),
+            TextDirection = rightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
+        };
+        IReadOnlyList<ShapedGlyph> glyphs = TextShaper.ShapeText(segment, options);
+        TextMeasurer.TryMeasureCharacterDimensions(segment, options, out GlyphBounds[] widths);
+        if (widths.Length != glyphs.Count) { widths = null; }
+
+        //The start of the grapheme each character belongs to
+        var graphemeStart = new int[segment.Length];
+        int g = 0;
+        while (g < segment.Length)
+        {
+            int size = Math.Max(1, StringInfo.GetNextTextElementLength(segment, g));
+            for (int i = g; i < g + size && i < segment.Length; i++) { graphemeStart[i] = g; }
+            g += size;
+        }
+
+        //Each glyph's cluster key: the grapheme of its first character (a glyph with no source
+        //  index joins the glyph before it)
+        var keys = new int[glyphs.Count];
+        var starts = new SortedSet<int>();
+        int previousKey = 0;
+        for (int i = 0; i < glyphs.Count; i++)
+        {
+            int index = glyphs[i].StringIndex;
+            int key = index >= 0 && index < segment.Length ? graphemeStart[index] : previousKey;
+            keys[i] = key;
+            starts.Add(key);
+            previousKey = key;
+        }
+        if (starts.Count == 0)
+        {
+            var empty = new Cluster { Start = 0, Length = segment.Length, Advance = 0f, Glyphs = Array.Empty<PlacedGlyph>() };
+            Classify(segment, ref empty);
+            empty.Start += start;
+            clusters.Add(empty);
+            return rightToLeft;
+        }
+        var ordered = new List<int>(starts);
+        int Find(int key)
+        {
+            int found = ordered.BinarySearch(key);
+            return found >= 0 ? found : Math.Max(0, ~found - 1);
+        }
+
+        //Walk the glyphs in drawing order. The layout's pen (one-DPI units) is re-added glyph by
+        //  glyph: a glyph's place minus the pen is its own placement (a mark's offset; 0 for a base),
+        //  and each glyph's pen within its cluster is the sum of the cluster's earlier advances
+        var seen = new bool[ordered.Count];
+        var advances = new float[ordered.Count];
+        var placed = new List<PlacedGlyph>[ordered.Count];
+        float layoutPen = 0f;
+        for (int i = 0; i < glyphs.Count; i++)
+        {
+            ShapedGlyph glyph = glyphs[i];
+            int c = Find(keys[i]);
+            if (!seen[c])
+            {
+                seen[c] = true;
+                placed[c] = new List<PlacedGlyph>();
+            }
+            //The layout advances its pen by a glyph's layout width, which for a glyph with no advance
+            //  of its own (a mark) falls back to its ink width - that one does not move the pen
+            float layoutAdvance = widths == null ? glyph.AdvanceX : (glyph.AdvanceX == 0f ? 0f : widths[i].Bounds.Width);
+            bool sharesPlace = glyph.GlyphType == GlyphType.ColrLayer && i + 1 < glyphs.Count
+                && glyphs[i + 1].GlyphType == GlyphType.ColrLayer && glyphs[i + 1].StringIndex == glyph.StringIndex;
+            float advance = IsIgnorable(glyph.CodePoint.Value) ? 0f : layoutAdvance * 72f;
+            placed[c].Add(new PlacedGlyph
+            {
+                GlyphId = glyph.GlyphId,
+                Dx = advances[c] + ((glyph.X - layoutPen) * 72f),
+                Dy = (glyph.Y - glyph.BaselineY) * 72f,
+                CodePoint = glyph.CodePoint.Value,
+            });
+            if (!sharesPlace)
+            {
+                advances[c] += advance;
+                layoutPen += layoutAdvance;
+            }
+        }
+
+        //Out in text order; characters before the first glyph's join the first cluster
+        for (int c = 0; c < ordered.Count; c++)
+        {
+            int clusterStart = c == 0 ? 0 : ordered[c];
+            int end = c + 1 < ordered.Count ? ordered[c + 1] : segment.Length;
+            var cluster = new Cluster
+            {
+                Start = clusterStart,
+                Length = Math.Max(0, end - clusterStart),
+                Advance = advances[c],
+                Glyphs = placed[c]?.ToArray() ?? Array.Empty<PlacedGlyph>(),
+            };
+            Classify(segment, ref cluster);
+            cluster.Start += start;
+            clusters.Add(cluster);
+        }
+        return rightToLeft;
+    }
+
+    /// <summary>
+    /// Draws a whole-paragraph cluster's glyphs: each glyph's outline at the cluster's pen start
+    /// plus its own offset, on the baseline (never re-shaped).
+    /// </summary>
+    /// <param name="builder">Receives the outline.</param>
+    /// <param name="font">The run's font, at its size.</param>
+    /// <param name="glyphs">The cluster's glyphs.</param>
+    /// <param name="x">The cluster's pen start.</param>
+    /// <param name="baseline">The baseline.</param>
+    public static void RenderGlyphs(TextOutline.Builder builder, Font font, PlacedGlyph[] glyphs, float x, float baseline)
+    {
+        if (glyphs == null) { return; }
+        foreach (PlacedGlyph glyph in glyphs)
+        {
+            //A default-ignorable character (a soft hyphen, a joiner) places nothing, as in per-cluster shaping
+            if (IsIgnorable(glyph.CodePoint)) { continue; }
+            float gx = x + glyph.Dx;
+            builder.SetPen(gx, baseline);
+            builder.SetMissingCharacter(glyph.CodePoint);
+            font.RenderGlyphOutline(glyph.GlyphId, builder, new Vector2(gx, baseline + glyph.Dy), 72f);
+        }
+        builder.SetMissingCharacter(-1);
+    }
+
+    /// <summary>
+    /// Whether a text's first strong character (bidirectional class L, R or AL) is right to left;
+    /// <c>false</c> when it has none.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <returns><c>true</c> when the text should be shaped right to left.</returns>
+    public static bool IsFirstStrongRightToLeft(string text)
+    {
+        int index = 0;
+        while (index < text.Length)
+        {
+            Rune.DecodeFromUtf16(text.AsSpan(index), out Rune rune, out int consumed);
+            if (consumed < 1) { consumed = 1; }
+            BidiCharacterType type = CodePoint.GetBidiClass(new CodePoint(rune.Value)).CharacterType;
+            if (type == BidiCharacterType.LeftToRight) { return false; }
+            if (type == BidiCharacterType.RightToLeft || type == BidiCharacterType.ArabicLetter) { return true; }
+            index += consumed;
+        }
+        return false;
     }
 
     /// <summary>The font stack's kerning switch for a layout's kerning flag.</summary>

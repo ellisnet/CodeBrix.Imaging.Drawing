@@ -2,9 +2,13 @@ THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 
 CodeBrix.Imaging.Drawing is a library that provides stroke-based drawing,
 painting and highlighting functionality for SkiaSharp canvases and images.
-The original CodeBrix.Imaging.Drawing assembly does not incorporate any
-third-party source code. In particular, the library's drawing-primitives
-functionality (lines, arrows, circles, ellipses, rectangles, and
+Apart from the color-interpolation code (a port of the MIT licensed "color"
+crate), the feTurbulence reference algorithm (from the W3C SVG 1.1
+specification) and the Lottie evaluation (translated from the MIT licensed
+"velato" crate) listed below, the original CodeBrix.Imaging.Drawing assembly
+does not incorporate any third-party source code (the SVG assemblies of both
+packages carry the vendored SVG pipeline listed below). In particular, the library's
+drawing-primitives functionality (lines, arrows, circles, ellipses, rectangles, and
 polylines/polygons) is original code that renders through the library's
 SkiaSharp NuGet package dependency (BSD-3-Clause licensed, and consumed as
 a package - its source code is not incorporated into this repository); no
@@ -32,14 +36,196 @@ https://github.com/ellisnet/CodeBrix.Imaging.Drawing/issues
 Both packages (CodeBrix.Imaging.Drawing.ApacheLicenseForever and
 CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever)
 
-Polygon clipping dependency. The path combining, stroke-to-outline and
-inflate features call CodeBrix.PolygonTools, consumed as the NuGet package
-CodeBrix.PolygonTools.MitLicenseForever (license expression MIT AND
-BSL-1.0, authored by Jeremy Ellis; derived from the Clipper library
-("polyclipping") by Angus Johnson, which is licensed under the Boost
-Software License 1.0 - that package carries the full notices). It is
-consumed as a package only - its source code is not incorporated into this
-repository.
+1. Color interpolation. The color-space mixing in
+   src/CodeBrix.Imaging.Drawing/Fills/ColorMix.cs (sRGB transfer curve,
+   Oklab and Oklch conversions, premultiplied interpolation and the
+   shorter-arc hue fix-up) is a C# port of the corresponding code of the
+   "color" Rust crate, version 0.3.3 (Copyright 2024 the Color Authors;
+   https://github.com/linebender/color), dual-licensed under the Apache
+   License 2.0 or the MIT license, used here under the MIT license:
+
+     Permission is hereby granted, free of charge, to any person obtaining a
+     copy of this software and associated documentation files (the
+     "Software"), to deal in the Software without restriction, including
+     without limitation the rights to use, copy, modify, merge, publish,
+     distribute, sublicense, and/or sell copies of the Software, and to
+     permit persons to whom the Software is furnished to do so, subject to
+     the following conditions:
+
+     The above copyright notice and this permission notice shall be included
+     in all copies or substantial portions of the Software.
+
+     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+     OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+     MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+     IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+     CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+     TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+     SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   The Oklab matrices are Björn Ottosson's (https://bottosson.github.io/posts/oklab/),
+   published under the MIT license and as public domain; the stroke
+   rasteriser's colour pickup (src/CodeBrix.Imaging.Drawing/Strokes/
+   StrokeColorMath.cs) uses the same matrices.
+
+2. Polygon clipping dependency. The path combining, stroke-to-outline and
+   inflate features call CodeBrix.PolygonTools, consumed as the NuGet package
+   CodeBrix.PolygonTools.MitLicenseForever (license expression MIT AND
+   BSL-1.0, authored by Jeremy Ellis; derived from the Clipper library
+   ("polyclipping") by Angus Johnson, which is licensed under the Boost
+   Software License 1.0 - that package carries the full notices). It is
+   consumed as a package only - its source code is not incorporated into this
+   repository.
+
+3. Vendored SVG pipeline. The CodeBrix.Imaging.Drawing.NoSkia.Svg assembly
+   (in the NoSkia package) and the CodeBrix.Imaging.Drawing.Svg assembly (in
+   the CodeBrix.Imaging.Drawing package) both compile one copy of source code
+   vendored from the CodeBrix.SkiaSvg library (MIT license, authored by
+   Jeremy Ellis), which is itself a derivative of the Svg.Skia project (MIT
+   license, Copyright (c) Wiesław Šoltés;
+   https://github.com/wieslawsoltes/Svg.Skia), including its ShimSkiaSharp
+   display-list model and Svg.Model scene compiler. The CodeBrix.Imaging.Drawing.Svg
+   assembly's SkiaSharp backend is adapted from CodeBrix.SkiaSvg's SkiaModel
+   (same lineage). See src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt
+   for the complete carried-forward notices. The SVG parsing dependency of
+   both packages, CodeBrix.SvgParse.MsplLicenseForever (Microsoft Public
+   License, from the SVG.NET lineage), is consumed as a NuGet package only -
+   its source code is not incorporated into this repository.
+
+4. feTurbulence reference algorithm. The Perlin turbulence of the SVG
+   feTurbulence filter primitive in src/CodeBrix.Imaging.Drawing/Planes/
+   TurbulenceNoise.cs (used by DrawingFilterPrimitives.Turbulence and by both
+   packages' SVG renderers) is a C# translation of the reference C code in
+   the W3C specification "Scalable Vector Graphics (SVG) 1.1 (Second
+   Edition)", section 15.25 "Filter primitive 'feTurbulence'"
+   (https://www.w3.org/TR/SVG11/filters.html#feTurbulenceElement), which
+   defines the primitive by that code; its pseudo-random generator is the
+   Park and Miller "minimal standard" generator the code cites. Changes:
+   C# syntax, per-instance tables, the stitching state passed by reference,
+   int instead of C long, and the colour-value conversion of the
+   specification's prose folded in; the arithmetic is the reference's.
+
+     Copyright © 2011 W3C® (MIT, ERCIM, Keio). This software includes
+     material copied from or derived from Scalable Vector Graphics (SVG) 1.1
+     (Second Edition), https://www.w3.org/TR/SVG11/.
+
+   It is used under the W3C Document License
+   (https://www.w3.org/copyright/document-license-2023/), whose notice
+   follows:
+
+     License
+
+     By using and/or copying this document, or the W3C document from which
+     this statement is linked, you (the licensee) agree that you have read,
+     understood, and will comply with the following terms and conditions:
+
+     Permission to copy, and distribute the contents of this document, or
+     the W3C document from which this statement is linked, in any medium
+     for any purpose and without fee or royalty is hereby granted, provided
+     that you include the following on ALL copies of the document, or
+     portions thereof, that you use:
+
+     - A link or URL to the original W3C document.
+     - The pre-existing copyright notice of the original author, or if it
+       doesn't exist, a notice (hypertext is preferred, but a textual
+       representation is permitted) of the form: "Copyright ©
+       [$date-of-document] World Wide Web Consortium.
+       https://www.w3.org/copyright/document-license-2023/"
+     - If it exists, the STATUS of the W3C document.
+
+     When space permits, inclusion of the full text of this NOTICE should be
+     provided. We request that authorship attribution be provided in any
+     software, documents, or other items or products that you create
+     pursuant to the implementation of the contents of this document, or
+     any portion thereof.
+
+     No right to create modifications or derivatives of W3C documents is
+     granted pursuant to this license, except as follows: To facilitate
+     implementation of the technical specifications set forth in this
+     document, anyone may prepare and distribute derivative works and
+     portions of this document in software, in supporting materials
+     accompanying software, and in documentation of software, PROVIDED that
+     all such works include the notice below. HOWEVER, the publication of
+     derivative works of this document for use as a technical specification
+     is expressly prohibited.
+
+     In addition, "Code Components" - Web IDL in sections clearly marked as
+     Web IDL; and W3C-defined markup (HTML, CSS, etc.) and computer
+     programming language code clearly marked as code examples - are
+     licensed under the W3C Software License.
+
+     The notice is:
+
+     "Copyright © 2023 W3C®. This software or document includes material
+     copied from or derived from [title and URI of the W3C document]."
+
+     Disclaimers
+
+     THIS DOCUMENT IS PROVIDED "AS IS," AND COPYRIGHT HOLDERS MAKE NO
+     REPRESENTATIONS OR WARRANTIES, EXPRESS OR IMPLIED, INCLUDING, BUT NOT
+     LIMITED TO, WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+     PURPOSE, NON-INFRINGEMENT, OR TITLE; THAT THE CONTENTS OF THE DOCUMENT
+     ARE SUITABLE FOR ANY PURPOSE; NOR THAT THE IMPLEMENTATION OF SUCH
+     CONTENTS WILL NOT INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS,
+     TRADEMARKS OR OTHER RIGHTS.
+
+     COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL
+     OR CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE DOCUMENT OR THE
+     PERFORMANCE OR IMPLEMENTATION OF THE CONTENTS THEREOF.
+
+     The name and trademarks of copyright holders may NOT be used in
+     advertising or publicity pertaining to this document or its contents
+     without specific, written prior permission. Title to copyright in this
+     document will at all times remain with copyright holders.
+
+   The other filter primitives of DrawingFilterPrimitives (tiling,
+   morphology, displacement, convolution, lighting) are original code
+   written from the specifications' descriptions and formulas.
+
+5. Lottie evaluation. The Lottie runtime model and its evaluation in
+   src/CodeBrix.Imaging.Drawing/Lottie/Velato/ (LottieValue.cs - keyframe
+   times, bezier easing and interpolation; LottieModel.cs - the evaluated
+   layers, transforms, shapes, rectangles, ellipses, stars, animated paths,
+   strokes, gradients and their colour stops, repeaters and trims;
+   LottieRenderer.cs - evaluating a composition at a frame: layers, parenting,
+   masks, track mattes, precompositions, image layers and the shape batch of
+   geometries and draws with repeater copies and trim paths) and the gradient
+   colour-stop conversion in Lottie/Internal/LottieReader.cs are a C#
+   translation of the corresponding code of the "velato" Rust crate, version
+   0.12.0 (Copyright 2024 the Velato Authors - Google LLC, Chad Brokaw, Daniel
+   McNab, Spencer C. Imbleau, Bruce Mitchener, Sebastian Hamel, Kaur Kuut and
+   the other contributors in its revision history; https://github.com/linebender/velato),
+   dual-licensed under the Apache License 2.0 or the MIT license, used here
+   under the MIT license:
+
+     Permission is hereby granted, free of charge, to any person obtaining a
+     copy of this software and associated documentation files (the
+     "Software"), to deal in the Software without restriction, including
+     without limitation the rights to use, copy, modify, merge, publish,
+     distribute, sublicense, and/or sell copies of the Software, and to
+     permit persons to whom the Software is furnished to do so, subject to
+     the following conditions:
+
+     The above copyright notice and this permission notice shall be included
+     in all copies or substantial portions of the Software.
+
+     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+     OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+     MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+     IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+     CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+     TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+     SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   The arc subdivision and the rounded-rectangle and ellipse path order in
+   LottieModel.cs (AppendArc, the rectangle and ellipse geometry) translate
+   the corresponding code of the "kurbo" Rust crate, version 0.13.1, which
+   velato draws with (Copyright 2019 the Kurbo Authors;
+   https://github.com/linebender/kurbo), dual-licensed under the Apache
+   License 2.0 or the MIT license, used here under the MIT license (the same
+   text as above). The JSON reading, the reporting of what is not drawn, the
+   draw list, the group folding and the drawing onto the canvas are original
+   code of this repository's family (no notice needed).
 
 ================================================================================
 
@@ -62,17 +248,7 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever package)
    tile sampler, and the DrawingPicture display-list model and its visitor -
    all of which are original to this repository.
 
-2. Vendored SVG pipeline. The CodeBrix.Imaging.Drawing.NoSkia.Svg assembly
-   incorporates source code vendored from the CodeBrix.SkiaSvg library
-   (MIT license, authored by Jeremy Ellis), which is itself a derivative of
-   the Svg.Skia project (MIT license, Copyright (c) Wiesław Šoltés;
-   https://github.com/wieslawsoltes/Svg.Skia), including its ShimSkiaSharp
-   display-list model and Svg.Model scene compiler. See
-   src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt for the
-   complete carried-forward notices. The SVG parsing dependency,
-   CodeBrix.SvgParse.MsplLicenseForever (Microsoft Public License, from the
-   SVG.NET lineage), is consumed as a NuGet package only - its source code
-   is not incorporated into this repository.
+2. Vendored SVG pipeline: see item 3 of the section for both packages.
 
 3. Test assets. The test suites include the Open Sans Regular font
    (tests/SvgAssets/Fonts/OpenSans-Regular.ttf), licensed under the SIL
@@ -86,6 +262,14 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever package)
    because it carries kerning data, to test kerning and text layout. It is
    not shipped in either package.
 
+   They also include the variable Roboto font
+   (tests/SvgAssets/Fonts/Roboto.ttf, Copyright 2011 The Roboto Project
+   Authors), licensed under the SIL Open Font License 1.1 (the same licence
+   text, tests/SvgAssets/Fonts/OFL-Roboto.txt, sits beside it). Font and
+   licence come from the CodeBrix.Platform.Fonts.Roboto repository, the font
+   byte for byte. It is a TEST-ONLY asset, used to test variable fonts
+   (weight and width axes), and is not shipped in either package.
+
 ================================================================================
 
 Sample applications (under samples/; not shipped in either package)
@@ -97,6 +281,16 @@ and samples/AutumnAviana/assets/Fonts/Roboto-Regular.ttf, Copyright 2011 The
 Roboto Project Authors), licensed under the SIL Open Font License 1.1 (see
 the OFL.txt beside each copy). The samples draw all of their text with
 it; no system font is used.
+
+The AnimationDemoApp sample also bundles the variable Roboto font
+(samples/AnimationDemoApp/assets/Fonts/Roboto.ttf, Copyright 2011 The Roboto
+Project Authors; the same OFL.txt beside it) and the Open Sans Regular font
+(samples/AnimationDemoApp/assets/Fonts/OpenSans-Regular.ttf, Copyright 2020
+The Open Sans Project Authors, with Reserved Font Name "Open Sans"; licence
+in samples/AnimationDemoApp/assets/Fonts/OFL-OpenSans.txt), both licensed
+under the SIL Open Font License 1.1, font and licence taken byte for byte
+from the CodeBrix.Platform.Fonts.Roboto and CodeBrix.Platform.Fonts.OpenSans
+repositories.
 
 ================================================================================
 

@@ -29,6 +29,16 @@ namespace CodeBrix.Imaging.Drawing.Shapes;
 /// screen from +x - the unit of <see cref="DrawingTransform.Rotation"/> and
 /// <see cref="PathPoint.Angle"/>, so a direction read off a path can be passed straight in.
 /// </para>
+/// <para>
+/// PAINTING IT ON: <see cref="Progress"/> says how much of the stroke is painted, from its first
+/// tip (s = -0.5) towards the other - 1 (the default) is all of it, exactly the stroke as it
+/// always was; 0 none. The painted part is the outline cut straight across the axis at
+/// <c>s = -0.5 + Progress</c> (the brush's head): the full outline's points before the cut plus
+/// the two points at the cut, computed by the same formula. Drawing, bounds and coverage (masks,
+/// ownership maps) use the painted part; the AXES stay the whole stroke's
+/// (<see cref="GetAxes"/>), so a brush texture does not slide while the stroke is painted on.
+/// Animate it by binding a float track to <see cref="AnimatedProperty.Progress"/>.
+/// </para>
 /// </summary>
 public sealed class BrushStrokeShape : DrawingShape
 {
@@ -40,6 +50,9 @@ public sealed class BrushStrokeShape : DrawingShape
 
     private readonly PointF[] _outline;
     private readonly RectangleF _bounds;
+    private float _progress = 1f;
+    private PointF[] _drawn;
+    private RectangleF _drawnBounds;
 
     /// <summary>
     /// Creates a brushstroke in a flat color.
@@ -67,6 +80,8 @@ public sealed class BrushStrokeShape : DrawingShape
         Profile = profile;
         _outline = BuildOutline();
         _bounds = BoundsOf(_outline);
+        _drawn = _outline;
+        _drawnBounds = _bounds;
     }
 
     /// <summary>
@@ -97,6 +112,8 @@ public sealed class BrushStrokeShape : DrawingShape
         Profile = profile;
         _outline = BuildOutline();
         _bounds = BoundsOf(_outline);
+        _drawn = _outline;
+        _drawnBounds = _bounds;
     }
 
     /// <summary>The horizontal position of the stroke's centre, calibrated units.</summary>
@@ -120,35 +137,63 @@ public sealed class BrushStrokeShape : DrawingShape
     /// <summary>The exponent of the width profile: 2 pointed, 4 (the default) blunt, larger squarer.</summary>
     public float Profile { get; }
 
-    /// <summary>Returns a copy of the outline polygon's points, in order around the stroke.</summary>
+    /// <summary>
+    /// How much of the stroke is painted, 0..1 from its first tip (see the remarks on painting it
+    /// on); 1 by default - the whole stroke, drawn exactly as a stroke without a progress. Changing
+    /// it makes the shape dynamic (its layer redraws).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when set to NaN or a value outside 0..1.</exception>
+    public float Progress
+    {
+        get => _progress;
+        set
+        {
+            if (Single.IsNaN(value) || value < 0f || value > 1f) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value == _progress) { return; }
+            _progress = value;
+            PointF[] drawn = BuildDrawn();
+            _drawnBounds = drawn.Length == 0 ? new RectangleF(_outline[0].X, _outline[0].Y, 0f, 0f) : BoundsOf(drawn);
+            _drawn = drawn;
+            MarkChanged();
+        }
+    }
+
+    /// <summary>Returns a copy of the WHOLE outline polygon's points, in order around the stroke (whatever the <see cref="Progress"/>).</summary>
     /// <returns>A new array of the points, calibrated units.</returns>
     public PointF[] GetPoints() => (PointF[])_outline.Clone();
 
-    /// <summary>The outline polygon as a closed geometry (non-zero fill rule).</summary>
+    /// <summary>Returns a copy of the painted part's polygon (the whole outline at progress 1; empty at 0).</summary>
+    /// <returns>A new array of the points, calibrated units.</returns>
+    public PointF[] GetDrawnPoints() => (PointF[])_drawn.Clone();
+
+    /// <summary>The painted part's polygon as a closed geometry (non-zero fill rule); empty at progress 0.</summary>
     /// <returns>The outline.</returns>
-    public override PathGeometry GetOutline() => PathGeometry.FromPoints(_outline, true);
+    public override PathGeometry GetOutline() => _drawn.Length < 2 ? PathGeometry.Empty : PathGeometry.FromPoints(_drawn, true);
 
-    /// <summary>The area the stroke covers: its outline polygon.</summary>
+    /// <summary>The area the stroke covers: its (painted) outline polygon; none while too little is painted to cover anything.</summary>
     /// <param name="tolerance">Not used (the polygon is filled).</param>
-    /// <returns>One geometry.</returns>
-    public override IReadOnlyList<PathGeometry> GetCoverageAreas(float tolerance) => new[] { GetOutline() };
+    /// <returns>One geometry, or none.</returns>
+    public override IReadOnlyList<PathGeometry> GetCoverageAreas(float tolerance)
+        => _drawn.Length < 3 ? Array.Empty<PathGeometry>() : new[] { GetOutline() };
 
-    /// <summary>The stroke's own axes: its centre, its direction, its length and its width - unbent (the bow lies inside them).</summary>
+    /// <summary>The stroke's own axes: its centre, its direction, its length and its width - unbent (the bow lies inside them) and whole, whatever the <see cref="Progress"/>.</summary>
     /// <returns>The axes.</returns>
     public override ElementAxes? GetAxes() => new ElementAxes(new PointF(CenterX, CenterY), Angle, Length, Width);
 
-    /// <summary>The box around the outline polygon, calibrated units.</summary>
+    /// <summary>The box around the painted outline polygon, calibrated units (a point at the first tip when nothing is painted).</summary>
     /// <returns>The bounds.</returns>
-    public override RectangleF? GetBounds() => _bounds;
+    public override RectangleF? GetBounds() => _drawnBounds;
 
     /// <inheritdoc />
     public override void Draw(SKCanvas canvas, SKColor color)
     {
+        PointF[] outline = _drawn;
+        if (outline.Length < 3) { return; }
         var pathBuilder = new SKPathBuilder();
-        pathBuilder.MoveTo(GraphicsInterop.ToGraphics(_outline[0]));
-        for (int i = 1; i < _outline.Length; i++)
+        pathBuilder.MoveTo(GraphicsInterop.ToGraphics(outline[0]));
+        for (int i = 1; i < outline.Length; i++)
         {
-            pathBuilder.LineTo(GraphicsInterop.ToGraphics(_outline[i]));
+            pathBuilder.LineTo(GraphicsInterop.ToGraphics(outline[i]));
         }
         pathBuilder.Close();
         using SKPath path = pathBuilder.Detach();
@@ -179,13 +224,43 @@ public sealed class BrushStrokeShape : DrawingShape
         for (int i = 0; i < N; i++)
         {
             double s = -0.5 + (i / (double)(N - 1));
-            double along = s * Length;
-            double bow = Bend * (double)Length * ((4.0 * s * s) - 1.0);
-            double half = Math.Sqrt(Math.Max(1.0 - Math.Pow(Math.Abs(2.0 * s), Profile), 0.0)) * Width / 2.0;
-            points[i] = Place(along, bow + half, cos, sin);
-            if (i > 0 && i < N - 1) { points[(2 * N) - 1 - i - 1] = Place(along, bow - half, cos, sin); }
+            Section(s, out double along, out double upper, out double lower);
+            points[i] = Place(along, upper, cos, sin);
+            if (i > 0 && i < N - 1) { points[(2 * N) - 1 - i - 1] = Place(along, lower, cos, sin); }
         }
         return points;
+    }
+
+    //At s: the distance along the axis, and the two edges' distances across it
+    private void Section(double s, out double along, out double upper, out double lower)
+    {
+        along = s * Length;
+        double bow = Bend * (double)Length * ((4.0 * s * s) - 1.0);
+        double half = Math.Sqrt(Math.Max(1.0 - Math.Pow(Math.Abs(2.0 * s), Profile), 0.0)) * Width / 2.0;
+        upper = bow + half;
+        lower = bow - half;
+    }
+
+    //The painted part's polygon: the full outline's points before the cut, then the two points
+    //  at the cut, then back along the other side
+    private PointF[] BuildDrawn()
+    {
+        const int N = PointsPerSide;
+        if (!(_progress > 0f)) { return Array.Empty<PointF>(); }
+        if (_progress >= 1f) { return _outline; }
+        double cut = -0.5 + _progress;
+        double radians = AngleUnits.ToRadians(Angle);
+        double cos = Math.Cos(radians), sin = Math.Sin(radians);
+        //The side points strictly before the cut (index 0 is the shared first tip)
+        int before = 0;
+        while (before < N && -0.5 + (before / (double)(N - 1)) < cut) { before++; }
+        var points = new List<PointF>((2 * before) + 1);
+        for (int i = 0; i < before; i++) { points.Add(_outline[i]); }
+        Section(cut, out double along, out double upper, out double lower);
+        points.Add(Place(along, upper, cos, sin));
+        points.Add(Place(along, lower, cos, sin));
+        for (int i = before - 1; i >= 1; i--) { points.Add(_outline[(2 * N) - 1 - i - 1]); }
+        return points.ToArray();
     }
 
     private PointF Place(double along, double across, double cos, double sin)

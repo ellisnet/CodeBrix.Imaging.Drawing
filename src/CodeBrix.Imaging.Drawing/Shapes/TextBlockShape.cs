@@ -483,7 +483,7 @@ public sealed class TextBlockShape : DrawingShape
     private void DrawStroke(SKCanvas canvas, List<TextCluster> glyphs, SKPath path, TextRunDescriptor run, SKColor runColor, SKColor color)
     {
         using SKPaint strokePaint = CreateStrokePaint(run != null && !IsFilled ? runColor : color);
-        if (StrokeStyle.IsDashed)
+        if (StrokeStyle.IsDashed || StrokeStyle.IsFixedWidth)
         {
             var geometry = new PathGeometryBuilder();
             foreach (TextCluster cluster in glyphs)
@@ -491,7 +491,10 @@ public sealed class TextBlockShape : DrawingShape
                 if (_mergeOverlaps) { geometry.AddPath(GetMerged(cluster)); }
                 else { TextOutline.AppendTo(geometry, cluster.Verbs, cluster.Points, X, Y); }
             }
-            PathGeometry dashed = geometry.Build().Dash(StrokeStyle.DashPatternValue, StrokeStyle.DashOffset);
+            //A width that does not scale with the shape is stroked (and dashed) in its own space
+            PathGeometry built = geometry.Build();
+            if (FixedWidthStroke.TryDraw(canvas, built, StrokeStyle, strokePaint)) { return; }
+            PathGeometry dashed = built.Dash(StrokeStyle.DashPatternValue, StrokeStyle.DashOffset);
             if (dashed.IsEmpty) { return; }
             using SKPath dashedPath = dashed.ToBackendPath();
             canvas.DrawPath(dashedPath, strokePaint);

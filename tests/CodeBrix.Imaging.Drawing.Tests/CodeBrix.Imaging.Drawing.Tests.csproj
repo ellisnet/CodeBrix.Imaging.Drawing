@@ -26,8 +26,44 @@
     <Compile Include="..\Shared\ImageComparison.cs" Link="Shared\ImageComparison.cs" />
   </ItemGroup>
 
+  <!--
+    SVG. The flavour-neutral SVG tests are written once, in the NoSkia suite, and LINKED here - the
+    other direction of the linking the NoSkia suite does with this whole folder - so the Skia
+    flavour's SVG assembly must satisfy the same guarantees, the committed reference images
+    included. Their engine names resolve through TestSupport/SvgTestTypeAliases.cs; their NOSKIA
+    conditionals pick this package's namespaces. Tests that walk the managed display list
+    (the fixture, converter and filter-description tests) stay NoSkia-only.
+  -->
+  <ItemGroup>
+    <Compile Include="..\Shared\SvgTestAssets.cs" Link="Shared\SvgTestAssets.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\SvgReferenceTests.cs" Link="Svg\SvgReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgTests.cs" Link="Svg\DrawingSvgTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgSceneTests.cs" Link="Svg\DrawingSvgSceneTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgShapeTests.cs" Link="Svg\DrawingSvgShapeTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgSurfaceTests.cs" Link="Svg\DrawingSvgSurfaceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgWarningTests.cs" Link="Svg\DrawingSvgWarningTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFontRegistryTests.cs" Link="Svg\SvgFontRegistryTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgAnimationTests.cs" Link="Svg\DrawingSvgAnimationTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgDocumentAnimationTests.cs" Link="Svg\DrawingSvgDocumentAnimationTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgAdditionsTests.cs" Link="Svg\DrawingSvgAdditionsTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgAdditionsReferenceTests.cs" Link="Svg\SvgAdditionsReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFilterReferenceTests.cs" Link="Svg\SvgFilterReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgFilterPrimitivesTests.cs" Link="Svg\DrawingSvgFilterPrimitivesTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgReferenceCycleTests.cs" Link="Svg\DrawingSvgReferenceCycleTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgElementAttributesTests.cs" Link="Svg\SvgElementAttributesTests.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing\CodeBrix.Imaging.Drawing.csproj" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.Svg\CodeBrix.Imaging.Drawing.Svg.csproj" />
   </ItemGroup>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging is published; then pin the published version and remove this
+    (the same block is in every library and test project of this repo - search for "TEMPORARY: local feed").
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
 
 </Project>

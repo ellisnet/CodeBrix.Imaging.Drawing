@@ -22,6 +22,21 @@ internal static class TestAssets
     /// </summary>
     public static string RobotoPath { get; } = Path.Combine(GetTestsDirectory(), "SvgAssets", "Fonts", "Roboto-Regular.ttf");
 
+    /// <summary>
+    /// The committed VARIABLE Roboto (SIL OFL 1.1, OFL-Roboto.txt beside it): axes wght 100..900
+    /// (default 400) and wdth 75..100 (default 100). Its family name and style equal the static
+    /// Roboto Regular's.
+    /// </summary>
+    public static string RobotoVariablePath { get; } = Path.Combine(GetTestsDirectory(), "SvgAssets", "Fonts", "Roboto.ttf");
+
+    /// <summary>The folder of the Lottie test documents (tests/LottieAssets, written for this repository).</summary>
+    public static string LottieAssetsDirectory { get; } = Path.Combine(GetTestsDirectory(), "LottieAssets");
+
+    /// <summary>Reads one of the Lottie test documents' JSON text.</summary>
+    /// <param name="name">The file name without ".json".</param>
+    /// <returns>The JSON text.</returns>
+    public static string LottieJson(string name) => File.ReadAllText(Path.Combine(LottieAssetsDirectory, name + ".json"));
+
     /// <summary>Reads one pixel of a tightly packed RGBA frame.</summary>
     /// <param name="rgba">The frame's bytes.</param>
     /// <param name="width">The frame's width.</param>

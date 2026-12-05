@@ -7,6 +7,7 @@ using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.SvgParse;
 using CodeBrix.SvgParse.FilterEffects;
 using CodeBrix.SvgParse.Primitives;
+using CodeBrix.SvgParse.Transforms;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -460,7 +461,7 @@ internal sealed class SvgSceneFilterContext
                     var skFilterPrimitiveRegion = GetFilterPrimitiveRegion(primitiveContext, inputFilterResult);
                     var skCropRect = skFilterPrimitiveRegion;
                     var input = ApplyColourInterpolation(inputFilterResult, colorInterpolationFilters);
-                    var skImageFilter = CreateDiffuseLighting(svgDiffuseLighting, _svgVisualElement, input, skCropRect);
+                    var skImageFilter = CreateDiffuseLighting(svgDiffuseLighting, _svgVisualElement, colorInterpolationFilters, input, skCropRect); //was previously: CreateDiffuseLighting(svgDiffuseLighting, _svgVisualElement, input, skCropRect)
                     _lastResult = GetFilterResult(svgFilterPrimitive, skImageFilter, colorInterpolationFilters);
                     if (skImageFilter is { })
                     {
@@ -587,7 +588,7 @@ internal sealed class SvgSceneFilterContext
                     var skFilterPrimitiveRegion = GetFilterPrimitiveRegion(primitiveContext, inputFilterResult);
                     var skCropRect = skFilterPrimitiveRegion;
                     var input = ApplyColourInterpolation(inputFilterResult, colorInterpolationFilters);
-                    var skImageFilter = CreateSpecularLighting(svgSpecularLighting, _svgVisualElement, input, skCropRect);
+                    var skImageFilter = CreateSpecularLighting(svgSpecularLighting, _svgVisualElement, colorInterpolationFilters, input, skCropRect); //was previously: CreateSpecularLighting(svgSpecularLighting, _svgVisualElement, input, skCropRect)
                     _lastResult = GetFilterResult(svgFilterPrimitive, skImageFilter, colorInterpolationFilters);
                     if (skImageFilter is { })
                     {
@@ -1413,8 +1414,71 @@ internal sealed class SvgSceneFilterContext
             _ => SKShaderTileMode.Clamp
         };
         var convolveAlpha = !svgConvolveMatrix.PreserveAlpha;
+        var kernelUnitLength = GetKernelUnitLength(svgConvolveMatrix, svgConvolveMatrix.KernelUnitLength);
 
-        return SKImageFilter.CreateMatrixConvolution(kernelSize, kernel, gain, bias, kernelOffset, tileMode, convolveAlpha, input, cropRect);
+        return WithKernelUnitLength(SKImageFilter.CreateMatrixConvolution(kernelSize, kernel, gain, bias, kernelOffset, tileMode, convolveAlpha, input, cropRect), kernelUnitLength); //was previously: return SKImageFilter.CreateMatrixConvolution(kernelSize, kernel, gain, bias, kernelOffset, tileMode, convolveAlpha, input, cropRect);
+    }
+
+    // The lighting colour in the colour space the primitive works in. Like flood-color (whose
+    // result is tagged sRGB and converted with the other inputs), lighting-color is an sRGB value;
+    // a primitive working in linearRGB receives its inputs converted, so the light must be too.
+    private static SKColor? GetLightingColor(SvgVisualElement svgVisualElement, SvgPaintServer lightingColor, SvgColorInterpolation colorInterpolationFilters)
+    {
+        var color = PaintingService.GetColor(svgVisualElement, lightingColor);
+        if (color is null || colorInterpolationFilters != SvgColorInterpolation.LinearRGB)
+        {
+            return color;
+        }
+
+        return FilterEffectsService.SRGBToLinear(color.Value);
+    }
+
+    // kernelUnitLength (feConvolveMatrix and the lighting primitives) in user units, or null when
+    // the attribute is absent or invalid (a zero or negative value means "as if not specified":
+    // one device pixel per kernel step). The parser's getter reports 1 1 for an absent attribute,
+    // so presence is read from the attribute itself.
+    private SKSize? GetKernelUnitLength(SvgFilterPrimitive svgFilterPrimitive, SvgNumberCollection kernelUnitLength)
+    {
+        if (!svgFilterPrimitive.ContainsAttribute("kernelUnitLength") ||
+            kernelUnitLength is null ||
+            kernelUnitLength.Count is < 1 or > 2)
+        {
+            return null;
+        }
+
+        TransformsService.GetOptionalNumbers(kernelUnitLength, 0f, 0f, out var dx, out var dy);
+        if (!(dx > 0f) || !(dy > 0f) || float.IsInfinity(dx) || float.IsInfinity(dy))
+        {
+            return null;
+        }
+
+        if (_primitiveUnits == SvgCoordinateUnits.ObjectBoundingBox)
+        {
+            dx *= _skBounds.Width;
+            dy *= _skBounds.Height;
+        }
+
+        return new SKSize(dx, dy);
+    }
+
+    private static SKImageFilter WithKernelUnitLength(SKImageFilter skImageFilter, SKSize? kernelUnitLength)
+    {
+        if (kernelUnitLength is null)
+        {
+            return skImageFilter;
+        }
+
+        return skImageFilter switch
+        {
+            DistantLitDiffuseImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            DistantLitSpecularImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            PointLitDiffuseImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            PointLitSpecularImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            SpotLitDiffuseImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            SpotLitSpecularImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            MatrixConvolutionImageFilter filter => filter with { KernelUnitLength = kernelUnitLength },
+            _ => skImageFilter
+        };
     }
 
     private SKPoint3 GetDirection(SvgDistantLight svgDistantLight)
@@ -1440,9 +1504,9 @@ internal sealed class SvgSceneFilterContext
         return new SKPoint3(x, y, z);
     }
 
-    private SKImageFilter CreateDiffuseLighting(SvgDiffuseLighting svgDiffuseLighting, SvgVisualElement svgVisualElement, SKImageFilter input = default, SKRect? cropRect = default)
+    private SKImageFilter CreateDiffuseLighting(SvgDiffuseLighting svgDiffuseLighting, SvgVisualElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
     {
-        var lightColor = PaintingService.GetColor(svgVisualElement, svgDiffuseLighting.LightingColor);
+        var lightColor = GetLightingColor(svgVisualElement, svgDiffuseLighting.LightingColor, colorInterpolationFilters); //was previously: PaintingService.GetColor(svgVisualElement, svgDiffuseLighting.LightingColor)
         if (lightColor is null)
         {
             return default;
@@ -1450,7 +1514,7 @@ internal sealed class SvgSceneFilterContext
 
         var surfaceScale = svgDiffuseLighting.SurfaceScale;
         var diffuseConstant = svgDiffuseLighting.DiffuseConstant;
-        // TODO: svgDiffuseLighting.KernelUnitLength
+        var kernelUnitLength = GetKernelUnitLength(svgDiffuseLighting, svgDiffuseLighting.KernelUnitLength); //was previously: // TODO: svgDiffuseLighting.KernelUnitLength
 
         if (diffuseConstant < 0f)
         {
@@ -1462,12 +1526,12 @@ internal sealed class SvgSceneFilterContext
             case SvgDistantLight svgDistantLight:
                 {
                     var direction = GetDirection(svgDistantLight);
-                    return SKImageFilter.CreateDistantLitDiffuse(direction, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreateDistantLitDiffuse(direction, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect), kernelUnitLength);
                 }
             case SvgPointLight svgPointLight:
                 {
                     var location = GetPoint3(svgPointLight.X, svgPointLight.Y, svgPointLight.Z);
-                    return SKImageFilter.CreatePointLitDiffuse(location, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreatePointLitDiffuse(location, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect), kernelUnitLength);
                 }
             case SvgSpotLight svgSpotLight:
                 {
@@ -1487,7 +1551,7 @@ internal sealed class SvgSceneFilterContext
                     {
                         limitingConeAngle = 90f;
                     }
-                    return SKImageFilter.CreateSpotLitDiffuse(location, target, specularExponentSpotLight, limitingConeAngle, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreateSpotLitDiffuse(location, target, specularExponentSpotLight, limitingConeAngle, lightColor.Value, surfaceScale, diffuseConstant, input, cropRect), kernelUnitLength);
                 }
         }
         return default;
@@ -1624,6 +1688,23 @@ internal sealed class SvgSceneFilterContext
         return default;
     }
 
+    // Guards the local-element feImage path against a referenced element whose own filter (or a
+    // descendant's) leads back to the same feImage: each level compiles a fresh fragment document,
+    // so the scene compiler's per-document re-entry guard cannot see the cycle.
+    [ThreadStatic]
+    private static int s_localFragmentImageDepth;
+
+    private const int MaxLocalFragmentImageDepth = 8;
+
+    // feImage referencing an element of the same document: the element is rendered "according to the
+    // behavior of the use element" (Filter Effects 1, feImage) in the filtered element's user space,
+    // translated by the primitive subregion's origin as browsers and the resvg test suite do, and the
+    // result is cropped to the subregion. preserveAspectRatio does not apply to an element reference.
+    //was previously: the referenced element's bounds were measured, the fragment document's viewBox
+    // was set to them and the result was fitted (preserveAspectRatio) into the subregion - but the
+    // recorded picture stayed at the user-space origin while the crop rectangle was the subregion,
+    // so a subregion that did not start at (0, 0) cropped the image partly or wholly away (an empty
+    // feImage, e.g. as the map of an feDisplacementMap in a filterUnits="userSpaceOnUse" filter).
     private bool TryCreateLocalFragmentImage(CodeBrix.SvgParse.FilterEffects.SvgImage svgImage, Uri imageUri, ISvgAssetLoader assetLoader, SKRect skFilterPrimitiveRegion, out SKImageFilter imageFilter)
     {
         imageFilter = default;
@@ -1633,52 +1714,53 @@ internal sealed class SvgSceneFilterContext
             return false;
         }
 
-        var measureViewport = _skViewport.IsEmpty ? skFilterPrimitiveRegion : _skViewport;
-        if (!TryCreateLocalFragmentDocument(svgImage, imageUri, measureViewport, out var fragmentDocument, out var measurementElementId) ||
+        if (skFilterPrimitiveRegion.IsEmpty || s_localFragmentImageDepth >= MaxLocalFragmentImageDepth)
+        {
+            return true;
+        }
+
+        var viewport = _skViewport.IsEmpty ? skFilterPrimitiveRegion : _skViewport;
+        if (!TryCreateLocalFragmentDocument(svgImage, viewport, skFilterPrimitiveRegion, out var fragmentDocument) ||
             fragmentDocument is null)
         {
             return true;
         }
 
-        if (measureViewport.IsEmpty ||
-            !SvgSceneCompiler.TryCompile(fragmentDocument, measureViewport, assetLoader, _sceneDocument.IgnoreAttributes, out var measuredSceneDocument) ||
-            measuredSceneDocument is null)
+        // The root maps user space 1:1 (no viewBox, origin 0 0, overflow visible); its size only
+        // resolves percentage lengths of the referenced content, like the original viewport would.
+        var cullRect = SKRect.Union(SKRect.Create(0f, 0f, viewport.Width, viewport.Height), skFilterPrimitiveRegion);
+
+        s_localFragmentImageDepth++;
+        try
         {
+            if (!SvgSceneCompiler.TryCompile(fragmentDocument, cullRect, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
+                sceneDocument is null)
+            {
+                return true;
+            }
+
+            var skPicture = SvgSceneRenderer.Render(sceneDocument);
+            if (skPicture is null)
+            {
+                return true;
+            }
+
+            imageFilter = SKImageFilter.CreatePicture(skPicture, skFilterPrimitiveRegion);
             return true;
         }
-
-        var measuredBounds = FindNodeBoundsById(measuredSceneDocument.Root, measurementElementId)
-            ?? measuredSceneDocument.Root.TransformedBounds;
-        if (measuredBounds.IsEmpty)
+        finally
         {
-            return true;
+            s_localFragmentImageDepth--;
         }
-
-        ApplyFragmentDocumentBounds(fragmentDocument, measuredBounds);
-
-        var srcRect = SKRect.Create(0f, 0f, measuredBounds.Width, measuredBounds.Height);
-        var destRect = TransformsService.CalculateRect(svgImage.AspectRatio, srcRect, skFilterPrimitiveRegion);
-        if (destRect.IsEmpty ||
-            !SvgSceneCompiler.TryCompile(fragmentDocument, destRect, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
-            sceneDocument is null)
-        {
-            return true;
-        }
-
-        var skPicture = SvgSceneRenderer.Render(sceneDocument);
-        if (skPicture is null)
-        {
-            return true;
-        }
-
-        imageFilter = SKImageFilter.CreatePicture(skPicture, destRect);
-        return true;
     }
 
-    private bool TryCreateLocalFragmentDocument(CodeBrix.SvgParse.FilterEffects.SvgImage svgImage, Uri imageUri, SKRect measureViewport, out SvgDocument fragmentDocument, out string measurementElementId)
+    // A copy of the owner document in which nothing renders except a use of the referenced element:
+    // every original top-level child moves into a definitions element (so paint servers, markers and
+    // the referenced element itself stay resolvable by id but are not drawn where they stand), and a
+    // use element placed at the subregion origin draws the reference.
+    private static bool TryCreateLocalFragmentDocument(CodeBrix.SvgParse.FilterEffects.SvgImage svgImage, SKRect viewport, SKRect skFilterPrimitiveRegion, out SvgDocument fragmentDocument)
     {
         fragmentDocument = default;
-        measurementElementId = default;
 
         if (svgImage.OwnerDocument?.DeepCopy() is not SvgDocument documentClone)
         {
@@ -1687,121 +1769,44 @@ internal sealed class SvgSceneFilterContext
 
         var referenceId = svgImage.Href.Trim();
 
-        if (documentClone.GetElementById(referenceId) is not SvgElement referencedElement)
+        if (documentClone.GetElementById(referenceId) is not SvgElement referencedElement ||
+            referencedElement is SvgDocument ||
+            string.IsNullOrEmpty(referencedElement.ID))
         {
             return false;
         }
 
-        PruneDocumentToReferencedElement(documentClone, referencedElement);
-        measurementElementId = referencedElement.ID;
-
-        if (HasDefinitionAncestor(referencedElement))
+        var hiddenContent = new SvgDefinitionList();
+        var topLevelChildren = new List<SvgElement>(documentClone.Children);
+        foreach (var child in topLevelChildren)
         {
-            var svgUse = new SvgUse
-            {
-                ID = "__svgskia_feimage_measure",
-                ReferencedElement = new Uri("#" + referencedElement.ID, UriKind.Relative)
-            };
+            documentClone.Children.Remove(child);
+            hiddenContent.Children.Add(child);
+        }
 
-            if (measureViewport.Width > 0f)
-            {
-                svgUse.Width = measureViewport.Width;
-            }
+        documentClone.Children.Add(hiddenContent);
 
-            if (measureViewport.Height > 0f)
-            {
-                svgUse.Height = measureViewport.Height;
-            }
+        var svgUse = new SvgUse
+        {
+            ReferencedElement = new Uri("#" + referencedElement.ID, UriKind.Relative),
+            X = skFilterPrimitiveRegion.Left,
+            Y = skFilterPrimitiveRegion.Top
+        };
+        documentClone.Children.Add(svgUse);
 
-            documentClone.Children.Add(svgUse);
-            measurementElementId = svgUse.ID;
+        documentClone.X = 0f;
+        documentClone.Y = 0f;
+        documentClone.Width = viewport.Width;
+        documentClone.Height = viewport.Height;
+        documentClone.ViewBox = SvgViewBox.Empty;
+        documentClone.Overflow = SvgOverflow.Visible;
+        if (documentClone.Transforms is { Count: > 0 })
+        {
+            documentClone.Transforms = new SvgTransformCollection();
         }
 
         fragmentDocument = documentClone;
         return true;
-    }
-
-    private static void ApplyFragmentDocumentBounds(SvgDocument fragmentDocument, SKRect bounds)
-    {
-        fragmentDocument.X = 0f;
-        fragmentDocument.Y = 0f;
-        fragmentDocument.Width = bounds.Width;
-        fragmentDocument.Height = bounds.Height;
-        fragmentDocument.ViewBox = new SvgViewBox(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
-        fragmentDocument.Overflow = SvgOverflow.Visible;
-    }
-
-    private static void PruneDocumentToReferencedElement(SvgDocument document, SvgElement referencedElement)
-    {
-        var ancestorPath = new HashSet<SvgElement>();
-        for (var current = referencedElement; current is not null; current = current.Parent)
-        {
-            ancestorPath.Add(current);
-        }
-
-        PruneElementChildren(document, ancestorPath, referencedElement);
-    }
-
-    private static void PruneElementChildren(SvgElement parent, HashSet<SvgElement> ancestorPath, SvgElement referencedElement)
-    {
-        if (ReferenceEquals(parent, referencedElement) || parent is SvgDefinitionList)
-        {
-            return;
-        }
-
-        for (var i = parent.Children.Count - 1; i >= 0; i--)
-        {
-            var child = parent.Children[i];
-            if (parent is SvgDocument && child is SvgDefinitionList)
-            {
-                continue;
-            }
-
-            if (!ancestorPath.Contains(child))
-            {
-                parent.Children.RemoveAt(i);
-                continue;
-            }
-
-            PruneElementChildren(child, ancestorPath, referencedElement);
-        }
-    }
-
-    private static bool HasDefinitionAncestor(SvgElement element)
-    {
-        for (var current = element.Parent; current is not null; current = current.Parent)
-        {
-            if (current is SvgDefinitionList)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static SKRect? FindNodeBoundsById(SvgSceneNode node, string elementId)
-    {
-        if (string.IsNullOrWhiteSpace(elementId))
-        {
-            return null;
-        }
-
-        if (string.Equals(node.ElementId, elementId, StringComparison.Ordinal))
-        {
-            return node.TransformedBounds;
-        }
-
-        foreach (var child in node.Children)
-        {
-            var bounds = FindNodeBoundsById(child, elementId);
-            if (bounds is { })
-            {
-                return bounds;
-            }
-        }
-
-        return null;
     }
 
     private SKImageFilter CreateMerge(SvgMerge svgMerge, SvgColorInterpolation colorInterpolationFilters, SKRect? cropRect = default)
@@ -1854,8 +1859,8 @@ internal sealed class SvgSceneFilterContext
 
         return svgMorphology.Operator switch
         {
-            SvgMorphologyOperator.Dilate => SKImageFilter.CreateDilate((int)radiusX, (int)radiusY, input, cropRect),
-            SvgMorphologyOperator.Erode => SKImageFilter.CreateErode((int)radiusX, (int)radiusY, input, cropRect),
+            SvgMorphologyOperator.Dilate => SKImageFilter.CreateDilate(radiusX, radiusY, input, cropRect), //was previously: CreateDilate((int)radiusX, (int)radiusY, input, cropRect)
+            SvgMorphologyOperator.Erode => SKImageFilter.CreateErode(radiusX, radiusY, input, cropRect), //was previously: CreateErode((int)radiusX, (int)radiusY, input, cropRect)
             _ => null,
         };
     }
@@ -1869,9 +1874,9 @@ internal sealed class SvgSceneFilterContext
         return SKImageFilter.CreateOffset(dx, dy, input, cropRect);
     }
 
-    private SKImageFilter CreateSpecularLighting(SvgSpecularLighting svgSpecularLighting, SvgVisualElement svgVisualElement, SKImageFilter input = default, SKRect? cropRect = default)
+    private SKImageFilter CreateSpecularLighting(SvgSpecularLighting svgSpecularLighting, SvgVisualElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
     {
-        var lightColor = PaintingService.GetColor(svgVisualElement, svgSpecularLighting.LightingColor);
+        var lightColor = GetLightingColor(svgVisualElement, svgSpecularLighting.LightingColor, colorInterpolationFilters); //was previously: PaintingService.GetColor(svgVisualElement, svgSpecularLighting.LightingColor)
         if (lightColor is null)
         {
             return default;
@@ -1892,19 +1897,19 @@ internal sealed class SvgSceneFilterContext
         {
             specularExponent = 128f;
         }
-        // TODO: svgSpecularLighting.KernelUnitLength
+        var kernelUnitLength = GetKernelUnitLength(svgSpecularLighting, svgSpecularLighting.KernelUnitLength); //was previously: // TODO: svgSpecularLighting.KernelUnitLength
 
         switch (svgSpecularLighting.LightSource)
         {
             case SvgDistantLight svgDistantLight:
                 {
                     var direction = GetDirection(svgDistantLight);
-                    return SKImageFilter.CreateDistantLitSpecular(direction, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreateDistantLitSpecular(direction, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect), kernelUnitLength);
                 }
             case SvgPointLight svgPointLight:
                 {
                     var location = GetPoint3(svgPointLight.X, svgPointLight.Y, svgPointLight.Z);
-                    return SKImageFilter.CreatePointLitSpecular(location, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreatePointLitSpecular(location, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect), kernelUnitLength);
                 }
             case SvgSpotLight svgSpotLight:
                 {
@@ -1924,7 +1929,7 @@ internal sealed class SvgSceneFilterContext
                     {
                         limitingConeAngle = 90f;
                     }
-                    return SKImageFilter.CreateSpotLitSpecular(location, target, specularExponentSpotLight, limitingConeAngle, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect);
+                    return WithKernelUnitLength(SKImageFilter.CreateSpotLitSpecular(location, target, specularExponentSpotLight, limitingConeAngle, lightColor.Value, surfaceScale, specularConstant, specularExponent, input, cropRect), kernelUnitLength);
                 }
         }
         return default;
@@ -1960,6 +1965,11 @@ internal sealed class SvgSceneFilterContext
             Style = SKPaintStyle.StrokeAndFill
         };
 
+        if (cropRect is null)
+        {
+            cropRect = _skFilterRegion;
+        }
+
         SKPointI tileSize;
         switch (svgTurbulence.StitchTiles)
         {
@@ -1969,8 +1979,11 @@ internal sealed class SvgSceneFilterContext
                 break;
 
             case SvgStitchType.Stitch:
-                // TODO: SvgStitchType.Stitch
-                tileSize = new SKPointI();
+                //was previously: tileSize = new SKPointI(); // TODO: SvgStitchType.Stitch
+                // The stitching tile is the primitive subregion, in whole user units (as browsers
+                // size it); a renderer's noise shader adjusts the frequencies so the noise repeats
+                // seamlessly at that size.
+                tileSize = new SKPointI((int)cropRect.Value.Width, (int)cropRect.Value.Height);
                 break;
         }
 
@@ -1988,11 +2001,6 @@ internal sealed class SvgSceneFilterContext
         }
 
         skPaint.Shader = skShader;
-
-        if (cropRect is null)
-        {
-            cropRect = _skFilterRegion;
-        }
 
         return SKImageFilter.CreatePaint(skPaint, cropRect);
     }

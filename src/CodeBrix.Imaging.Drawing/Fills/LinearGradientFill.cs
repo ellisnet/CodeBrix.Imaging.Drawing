@@ -56,6 +56,17 @@ public sealed class LinearGradientFill : GradientFill
     {
     }
 
+    /// <summary>
+    /// The same gradient mixing each segment between two stops in another space (see
+    /// <see cref="GradientFill.Interpolation"/>): <see cref="ColorInterpolation.Oklab"/> for even,
+    /// colorful steps, <see cref="ColorInterpolation.Oklch"/> to keep chroma along the hue arc,
+    /// <see cref="ColorInterpolation.LinearRgb"/> for physically even light.
+    /// </summary>
+    /// <param name="interpolation">The space to mix in.</param>
+    /// <returns>A new fill; this one is unchanged.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="interpolation"/> is not defined.</exception>
+    public LinearGradientFill WithInterpolation(ColorInterpolation interpolation) => (LinearGradientFill)CopyWithInterpolation(interpolation);
+
     internal override SKShader CreateShader()
         => SKShader.CreateLinearGradient(
             GraphicsInterop.ToGraphics(Start),

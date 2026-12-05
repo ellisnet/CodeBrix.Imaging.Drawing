@@ -54,6 +54,14 @@ internal static class CoverageCollector
             case AnimatedShape animated:
                 if (animated.Current != null) { Collect(animated.Current, matrix, time, areas); }
                 break;
+            case BrushStrokesShape strokes:
+            {
+                //A stroke set's area at the time: its painted strokes' CPU twins
+                float strokeTolerance = ToleranceFor(matrix);
+                if (!(strokeTolerance > 0f)) { return; }
+                foreach (PathGeometry geometry in strokes.GetCoverageAreasAt(time, strokeTolerance)) { AddArea(areas, geometry, matrix, strokeTolerance); }
+                break;
+            }
             case DrawingGroup group:
                 foreach (DrawingElement child in group.GetChildren()) { Collect(child, matrix, time, areas); }
                 break;

@@ -1,9 +1,17 @@
 using System.Collections.Generic;
 using System.Numerics;
-using CodeBrix.Imaging.Drawing.NoSkia;
 using CodeBrix.SvgParse;
+#if NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia;
+#else
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#endif
 
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
 /// One element of a loaded document as the compiler placed it: what it is, where it landed,

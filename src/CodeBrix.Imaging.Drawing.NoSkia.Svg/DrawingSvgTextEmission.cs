@@ -1,4 +1,8 @@
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 /// <summary>
 /// How a loaded document's text is recorded into its <see cref="DrawingSvg.Picture"/>.

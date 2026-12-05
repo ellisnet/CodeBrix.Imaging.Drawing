@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>CodeBrix.Imaging.Drawing.Svg</AssemblyName>
+    <RootNamespace>CodeBrix.Imaging.Drawing.Svg</RootNamespace>
+    <!--
+      Everything this assembly compiles from src/CodeBrix.Imaging.Drawing.NoSkia.Svg (the vendored
+      scene compiler) is internal there, with its doc comments demoted by that folder's
+      internalize-surface.sh, so what is left to document is the DrawingSvg facade, its companion
+      types and the font registry - all documented. CS1591 is fixed at source, never suppressed.
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!--
+      This assembly ships INSIDE the CodeBrix.Imaging.Drawing.ApacheLicenseForever package (see
+      src/CodeBrix.Imaging.Drawing.Package); it is never packed on its own.
+    -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    ONE SOURCE, TWO COMPILES. The SVG scene compiler (ShimSkiaSharp/, Model/, SceneGraph/ - vendored
+    and kept byte-faithful), the public facade (DrawingSvg and its companion types) and the
+    backend-neutral parts of Rendering/ live ONCE, in src/CodeBrix.Imaging.Drawing.NoSkia.Svg, and
+    are LINKED here - never copied. That project defines NOSKIA and this one does not: in the shared
+    facade files the symbol picks the namespace (CodeBrix.Imaging.Drawing.NoSkia.Svg there,
+    CodeBrix.Imaging.Drawing.Svg here), and SvgTypeAliases.cs maps the Drawing* engine names those
+    files spell onto the SkiaSharp types of the same shape. The vendored files keep their own
+    (internal) namespaces in both compiles. What is specific to this flavour - the SkiaSharp
+    backend - is in DrawingSvg.Backend.cs and Rendering/ of this folder.
+  -->
+  <ItemGroup>
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\ShimSkiaSharp\**\*.cs" LinkBase="ShimSkiaSharp" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Model\**\*.cs" LinkBase="Model" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\SceneGraph\**\*.cs" LinkBase="SceneGraph" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DrawingSvg*.cs" Exclude="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DrawingSvg.Backend.cs" LinkBase="Shared" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\ImagingSvgAssetLoader.cs" Link="Shared\Rendering\ImagingSvgAssetLoader.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgFontRegistry.cs" Link="Shared\Rendering\SvgFontRegistry.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\ShimPathConverter.cs" Link="Shared\Rendering\ShimPathConverter.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgPartRenderer.cs" Link="Shared\Rendering\SvgPartRenderer.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgRecordOptions.cs" Link="Shared\Rendering\SvgRecordOptions.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgDrawnBounds.cs" Link="Shared\Rendering\SvgDrawnBounds.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgFilterPrimitiveRunner.cs" Link="Shared\Rendering\SvgFilterPrimitiveRunner.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DocumentAnimation\**\*.cs" LinkBase="Shared\DocumentAnimation" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.291.905" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeBrix.Imaging.Drawing\CodeBrix.Imaging.Drawing.csproj" />
+  </ItemGroup>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging is published; then pin the published version and remove this
+    (the same block is in every library and test project of this repo - search for "TEMPORARY: local feed").
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+</Project>

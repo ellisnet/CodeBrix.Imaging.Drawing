@@ -54,7 +54,7 @@ public enum AnimatedProperty
     /// <summary>A shift of a path shape's drawn part along the path (its TrimOffset), in fractions of its length.</summary>
     TrimOffset = 10,
 
-    /// <summary>How far a morphing path shape has gone (its MorphFraction), 0..1.</summary>
+    /// <summary>How far a morphing path shape, or a stroke-level transition (a BrushStrokesShape made from a BrushStrokeMorph), has gone (its MorphFraction), 0..1.</summary>
     MorphFraction = 11,
 
     /// <summary>A sprite's frame index (the track's value rounded down).</summary>
@@ -98,4 +98,11 @@ public enum AnimatedProperty
     /// <see cref="CodeBrix.Imaging.Drawing.Animation.BoolTrack"/>.
     /// </summary>
     IsVisible = 22,
+
+    /// <summary>
+    /// How much of a <see cref="CodeBrix.Imaging.Drawing.Shapes.BrushStrokeShape"/> is painted,
+    /// 0..1 from its first tip (<c>BrushStrokeShape.Progress</c>; float track, clamped to 0..1) -
+    /// animate it from 0 to 1 to paint the stroke on.
+    /// </summary>
+    Progress = 23,
 }

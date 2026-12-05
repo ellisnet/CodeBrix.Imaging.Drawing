@@ -41,6 +41,26 @@
       but the workalike types its API exposes still resolve through the noskia alias.
     -->
     <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.NoSkia.Svg\CodeBrix.Imaging.Drawing.NoSkia.Svg.csproj" />
+    <!--
+      The Skia flavour's SVG assembly: its public namespaces (CodeBrix.Imaging.Drawing.Svg.*) collide
+      with nothing either, and the SkiaSharp-backed types its API exposes resolve through the skia
+      alias. SvgFlavourParityTests compares it with the NoSkia SVG assembly directly.
+    -->
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.Svg\CodeBrix.Imaging.Drawing.Svg.csproj" />
+    <!--
+      The two packaging projects, built (and so packed) before this suite runs, for
+      PackageContentTests; nothing of theirs is referenced.
+    -->
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.Package\CodeBrix.Imaging.Drawing.Package.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.NoSkia.Package\CodeBrix.Imaging.Drawing.NoSkia.Package.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging is published; then pin the published version and remove this
+    (the same block is in every library and test project of this repo - search for "TEMPORARY: local feed").
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
 
 </Project>

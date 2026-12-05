@@ -116,9 +116,39 @@ public static class DrawingNoise
     }
 
     /// <summary>
-    /// 2D noise of either kind at a point.
+    /// The CAUSTICS pattern at a point, in -1..1: the bright, curved light net of a pool floor -
+    /// lines along the edges of a lattice of cells (one cell per unit of x and y) whose points
+    /// circle slowly as <paramref name="z"/> grows, the space warped by two sines so the lines
+    /// curve. -1 is the dark floor, 1 the brightest line.
+    /// <para>
+    /// THE PATTERN: (1) the warp <c>wx = x + 0.3 sin(0.73 y + 0.61 z)</c>,
+    /// <c>wy = y + 0.3 sin(0.67 x - 0.53 z)</c>; (2) the cell <c>(floor wx, floor wy)</c> and its 8
+    /// neighbours each hold one point placed by a 32-bit hash of the seed and the cell - resting
+    /// 0.35 to 0.65 across and down the cell and circling that place at radius 0.15, at 0.5 to 1.5
+    /// radians per unit of z, either way round; (3) F1 and F2, the distances to the nearest and
+    /// second-nearest point; (4) the line <c>l = (1 - smoothstep(0, 0.22, F2 - F1))^2</c>; the value
+    /// <c>2 l - 1</c>. Every point stays 0.2 to 0.8 inside its cell, so the 3 x 3 cells always hold the
+    /// two nearest points and the pattern has no seams.
+    /// </para>
+    /// <para>
+    /// Unlike the value and gradient kinds this is computed with the reference renderer's 32-bit
+    /// hash in SINGLE precision (the coordinates are converted to float; keep them within some
+    /// thousands of cells), so it is the very pattern the <c>NoiseShape</c> element draws. The
+    /// seed's low 32 bits are the hash's seed. MathF.Sin and MathF.Cos are its math-library calls.
+    /// </para>
     /// </summary>
-    /// <param name="kind">Value or gradient noise.</param>
+    /// <param name="x">The x coordinate (one cell per unit).</param>
+    /// <param name="y">The y coordinate.</param>
+    /// <param name="z">A time-like coordinate (a time times a speed): the net drifts as it grows, never looping.</param>
+    /// <param name="seed">The seed (its low 32 bits are used).</param>
+    /// <returns>A value in -1..1.</returns>
+    public static double Caustics(double x, double y, double z, long seed)
+        => ShaderNoise.Caustics(unchecked((uint)seed), (float)x, (float)y, (float)z);
+
+    /// <summary>
+    /// 2D noise of any kind at a point (caustics at z = 0).
+    /// </summary>
+    /// <param name="kind">Value, gradient or caustics noise.</param>
     /// <param name="x">The x coordinate.</param>
     /// <param name="y">The y coordinate.</param>
     /// <param name="seed">The seed.</param>
@@ -130,14 +160,15 @@ public static class DrawingNoise
         {
             case DrawingNoiseKind.Value: return Value(x, y, seed);
             case DrawingNoiseKind.Gradient: return Gradient(x, y, seed);
+            case DrawingNoiseKind.Caustics: return Caustics(x, y, 0.0, seed);
             default: throw new ArgumentOutOfRangeException(nameof(kind));
         }
     }
 
     /// <summary>
-    /// 3D noise of either kind at a point.
+    /// 3D noise of any kind at a point.
     /// </summary>
-    /// <param name="kind">Value or gradient noise.</param>
+    /// <param name="kind">Value, gradient or caustics noise.</param>
     /// <param name="x">The x coordinate.</param>
     /// <param name="y">The y coordinate.</param>
     /// <param name="z">The z coordinate.</param>
@@ -150,6 +181,7 @@ public static class DrawingNoise
         {
             case DrawingNoiseKind.Value: return Value(x, y, z, seed);
             case DrawingNoiseKind.Gradient: return Gradient(x, y, z, seed);
+            case DrawingNoiseKind.Caustics: return Caustics(x, y, z, seed);
             default: throw new ArgumentOutOfRangeException(nameof(kind));
         }
     }
@@ -160,7 +192,7 @@ public static class DrawingNoise
     /// amplitudes' sum divides the total, so the result stays in -1..1. One octave equals
     /// <see cref="Sample(DrawingNoiseKind, double, double, long)"/> exactly.
     /// </summary>
-    /// <param name="kind">Value or gradient noise.</param>
+    /// <param name="kind">Value, gradient or caustics noise.</param>
     /// <param name="x">The x coordinate.</param>
     /// <param name="y">The y coordinate.</param>
     /// <param name="seed">The seed of the first octave.</param>
@@ -188,7 +220,7 @@ public static class DrawingNoise
     /// <see cref="Fractal(DrawingNoiseKind, double, double, long, int, double, double)"/>; all three
     /// coordinates are multiplied by the octave frequency.
     /// </summary>
-    /// <param name="kind">Value or gradient noise.</param>
+    /// <param name="kind">Value, gradient or caustics noise.</param>
     /// <param name="x">The x coordinate.</param>
     /// <param name="y">The y coordinate.</param>
     /// <param name="z">The z coordinate (often time).</param>
@@ -222,7 +254,7 @@ public static class DrawingNoise
     /// <see cref="DrawingPlane.Add(float)"/> (e.g. * 0.5 + 0.5 for 0..1).
     /// </summary>
     /// <param name="plane">The plane to overwrite.</param>
-    /// <param name="kind">Value or gradient noise.</param>
+    /// <param name="kind">Value, gradient or caustics noise.</param>
     /// <param name="seed">The seed.</param>
     /// <param name="frequency">Lattice cells per pixel (0.01 gives features about 100 pixels across).</param>
     /// <param name="z">The third coordinate for evolving noise (often time multiplied by a speed), or null for 2D noise.</param>
@@ -238,7 +270,10 @@ public static class DrawingNoise
         int octaves = 1, double lacunarity = 2.0, double gain = 0.5, double offsetX = 0.0, double offsetY = 0.0)
     {
         if (plane == null) { throw new ArgumentNullException(nameof(plane)); }
-        if (kind != DrawingNoiseKind.Value && kind != DrawingNoiseKind.Gradient) { throw new ArgumentOutOfRangeException(nameof(kind)); }
+        if (kind != DrawingNoiseKind.Value && kind != DrawingNoiseKind.Gradient && kind != DrawingNoiseKind.Caustics)
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
         ValidateOctaves(octaves);
         float[] data = plane.Data;
         int width = plane.Width;

@@ -28,6 +28,12 @@
 # The pass is idempotent - running it again changes nothing - so it is safe to re-run after
 # any partial re-vendor.
 #
+# The Skia flavour's SVG assembly (src/CodeBrix.Imaging.Drawing.Svg) LINKS these same folders
+# (and the facade and the backend-neutral Rendering/ files) rather than holding copies, so this
+# one pass covers both assemblies; that project's own Rendering/ files are written internal with
+# "//" comments from the start and need no pass. The Skia assembly links SvgFontRegistry.cs (public
+# in both); NoSkiaFontRegistry.cs, the obsolete earlier name, exists in this assembly only.
+#
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -37,16 +43,20 @@ cd "$(dirname "$0")"
 # rendering internals (Rendering).
 FOLDERS=(ShimSkiaSharp Model SceneGraph Rendering)
 
-# The only file in those folders whose type stays public. Everything the package exposes
-# other than this lives in the assembly root (DrawingSvg and friends), which this pass
-# never touches.
-KEEP_PUBLIC="Rendering/NoSkiaFontRegistry.cs"
+# The only files in those folders whose types stay public: the SVG font registry and its
+# obsolete earlier name. Everything else the package exposes lives in the assembly root
+# (DrawingSvg and friends), which this pass never touches.
+KEEP_PUBLIC=("Rendering/SvgFontRegistry.cs" "Rendering/NoSkiaFontRegistry.cs")
 
 internalized=0
 undocumented=0
 
 while IFS= read -r file; do
-    if [[ "$file" == "./$KEEP_PUBLIC" ]]; then continue; fi
+    keep=0
+    for kept in "${KEEP_PUBLIC[@]}"; do
+        if [[ "$file" == "./$kept" ]]; then keep=1; fi
+    done
+    if (( keep )); then continue; fi
 
     internalized=$(( internalized + $(grep -c '^public ' "$file" || true) ))
     undocumented=$(( undocumented + $(grep -c '^[[:space:]]*///' "$file" || true) ))

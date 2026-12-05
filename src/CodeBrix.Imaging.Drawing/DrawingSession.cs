@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
+using CodeBrix.Imaging.Drawing.Animation;
 using CodeBrix.Imaging.Drawing.Captions;
 using CodeBrix.Imaging.Drawing.Images;
 using CodeBrix.Imaging.Drawing.Layout;
@@ -47,6 +50,10 @@ public sealed class DrawingSession : IDisposable
     private SKBitmap _ownedBackgroundImage;
 
     private readonly DrawingAnimations _animations = new DrawingAnimations();
+
+    private readonly object _reportsLocker = new object();
+    private readonly List<SessionReport> _pendingReports = new List<SessionReport>();
+    private readonly HashSet<SessionReport> _seenReports = new HashSet<SessionReport>();
 
     //The session's renderer, for tests that look at its caches
     internal DrawingRenderer Renderer => _renderer;
@@ -367,6 +374,7 @@ public sealed class DrawingSession : IDisposable
             BackgroundFillColor = options.BackgroundFillColor,
             SurfaceClearColor = options.SurfaceClearColor,
         };
+        _renderer.ReportSink = Report;
         StrokeWidth = options.StrokeWidth;
         Fonts = options.Fonts ?? new FontRegistry();
     }
@@ -1248,6 +1256,67 @@ public sealed class DrawingSession : IDisposable
     }
 
     /// <summary>
+    /// Draws a single line of text on the active layer, choosing what is drawn for characters the
+    /// font does not have (see <see cref="MissingCharacterMode"/>; the other overloads draw the
+    /// font's own <c>.notdef</c> glyph). Otherwise the same as
+    /// <see cref="DrawText(string, float, float, float, Color?, TextAlign, float, string, bool)"/>.
+    /// Text with missing characters is reported once (<see cref="TakeReports"/>) whatever the mode.
+    /// </summary>
+    /// <param name="text">The text; null or empty draws nothing (but still commits a shape).</param>
+    /// <param name="x">The anchor's horizontal position (left edge, center or right edge by <paramref name="align"/>).</param>
+    /// <param name="y">The baseline's vertical position.</param>
+    /// <param name="size">The em size; must be positive.</param>
+    /// <param name="color">The text's color; or <c>null</c> to use the active layer's color.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the first registered font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <returns>The shape that was added, which <see cref="UndoLastStroke"/> can remove.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/> or <paramref name="missingCharacters"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when no font is registered, or the session has no active layer.</exception>
+    public TextShape DrawText(string text, float x, float y, float size, Color? color, TextAlign align, float tracking,
+        string familyName, bool kerning, MissingCharacterMode missingCharacters)
+    {
+        ThrowIfDisposed();
+        var shape = new TextShape(text, x, y, size, Fonts, color, align, tracking, familyName, kerning, missingCharacters);
+        CommitShape(shape);
+        return shape;
+    }
+
+    /// <summary>
+    /// Draws a single line of text on the active layer, choosing what is drawn for missing
+    /// characters and where the glyphs come from (see <see cref="TextShapingMode"/>; the other
+    /// overloads use <see cref="TextShapingMode.WholeParagraph"/>). Pass
+    /// <see cref="TextShapingMode.PerCluster"/> to reproduce the text layout of earlier versions. Otherwise the
+    /// same as <see cref="DrawText(string, float, float, float, Color?, TextAlign, float, string, bool, MissingCharacterMode)"/>.
+    /// </summary>
+    /// <param name="text">The text; null or empty draws nothing (but still commits a shape).</param>
+    /// <param name="x">The anchor's horizontal position (left edge, center or right edge by <paramref name="align"/>).</param>
+    /// <param name="y">The baseline's vertical position.</param>
+    /// <param name="size">The em size; must be positive.</param>
+    /// <param name="color">The text's color; or <c>null</c> to use the active layer's color.</param>
+    /// <param name="align">How the line sits about <paramref name="x"/>.</param>
+    /// <param name="tracking">Extra space after every character but the last, as a fraction of <paramref name="size"/>.</param>
+    /// <param name="familyName">The family; or <c>null</c> for the first registered font.</param>
+    /// <param name="kerning"><c>true</c> to apply the font's kerning; <c>false</c> to space glyphs by their plain advances.</param>
+    /// <param name="missingCharacters">What is drawn for a character the font lacks.</param>
+    /// <param name="shaping">Where the glyphs come from.</param>
+    /// <returns>The shape that was added, which <see cref="UndoLastStroke"/> can remove.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="size"/> is not positive, <paramref name="tracking"/> is not finite, or <paramref name="align"/>, <paramref name="missingCharacters"/> or <paramref name="shaping"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="familyName"/> is not registered.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when no font is registered, or the session has no active layer.</exception>
+    public TextShape DrawText(string text, float x, float y, float size, Color? color, TextAlign align, float tracking,
+        string familyName, bool kerning, MissingCharacterMode missingCharacters, TextShapingMode shaping)
+    {
+        ThrowIfDisposed();
+        var shape = new TextShape(text, x, y, size, Fonts, color, align, tracking, familyName, kerning, missingCharacters, shaping);
+        CommitShape(shape);
+        return shape;
+    }
+
+    /// <summary>
     /// Lays out a block of text in this session's <see cref="Fonts"/> (see
     /// <see cref="TextLayoutEngine.Layout(FontRegistry, string, float, string, TextLayoutOptions)"/>):
     /// several lines, wrapped to a width, aligned, spaced and trimmed as the options say. Nothing is
@@ -1264,7 +1333,9 @@ public sealed class DrawingSession : IDisposable
     public TextLayoutResult LayoutText(string text, float size, string familyName = null, TextLayoutOptions options = null)
     {
         ThrowIfDisposed();
-        return TextLayoutEngine.Layout(Fonts, text, size, familyName, options);
+        TextLayoutResult layout = TextLayoutEngine.Layout(Fonts, text, size, familyName, options);
+        ReportMissingCharacters(layout);
+        return layout;
     }
 
     /// <summary>
@@ -1281,7 +1352,9 @@ public sealed class DrawingSession : IDisposable
     public TextLayoutResult LayoutText(IReadOnlyList<TextRunDescriptor> runs, TextLayoutOptions options = null)
     {
         ThrowIfDisposed();
-        return TextLayoutEngine.Layout(Fonts, runs, options);
+        TextLayoutResult layout = TextLayoutEngine.Layout(Fonts, runs, options);
+        ReportMissingCharacters(layout);
+        return layout;
     }
 
     /// <summary>
@@ -1321,7 +1394,9 @@ public sealed class DrawingSession : IDisposable
     {
         ThrowIfDisposed();
         var presenter = new CaptionPresenter(track, Fonts, layout ?? new DrawingLayout(CalibrationSize), style);
-        AnimatedShape shape = presenter.CreateShape(Time);
+        //The presenter's own shape (CreateShape), with each cue's text reported when it first shows
+        //  characters its font does not have
+        var shape = new AnimatedShape(t => ReportCaptionText(presenter.GetShapeAt(t)), Time);
         CommitShape(shape);
         return shape;
     }
@@ -1345,6 +1420,103 @@ public sealed class DrawingSession : IDisposable
         var shape = new ParticlesShape(system, time, softness);
         CommitShape(shape);
         return shape;
+    }
+
+    /// <summary>
+    /// Draws the live particles of a particle system at one moment on the active layer, with the
+    /// given edge (see <see cref="ParticleEdgeMode"/>; <see cref="ParticleEdgeMode.Falloff"/> is the
+    /// reference renderer's dot, computed per output pixel).
+    /// </summary>
+    /// <param name="system">The particle system to draw.</param>
+    /// <param name="time">The moment, in seconds, whose particles to draw.</param>
+    /// <param name="softness">How soft each dot's edge is, 0..1.</param>
+    /// <param name="edgeMode">How the soft edge is drawn.</param>
+    /// <returns>The shape that was added, which <see cref="UndoLastStroke"/> can remove.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="time"/> is not finite, <paramref name="softness"/> is outside 0..1 or <paramref name="edgeMode"/> is not defined.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the session has no active layer.</exception>
+    public ParticlesShape DrawParticles(DrawingParticleSystem system, double time, float softness, ParticleEdgeMode edgeMode)
+    {
+        ThrowIfDisposed();
+        var shape = new ParticlesShape(system, time, softness, edgeMode);
+        CommitShape(shape);
+        return shape;
+    }
+
+    /// <summary>
+    /// Runs a transition between two of the session's layers: the INCOMING layer over the OUTGOING
+    /// one at <paramref name="fraction"/> (0 = only the outgoing layer, 1 = only the incoming one;
+    /// clamped). Compute the fraction from the frame's time and set it every frame, or use the
+    /// overloads that take a function or a track of the session's <see cref="Time"/>. The planes'
+    /// formulas and parameters, sizes in calibrated units: see
+    /// <see cref="DrawingRenderer.SetLayerTransition(string, string, DrawingTransition, float)"/>.
+    /// </summary>
+    /// <param name="outgoingLayer">The name of the layer being left.</param>
+    /// <param name="incomingLayer">The name of the layer arriving.</param>
+    /// <param name="transition">The transition (a dissolve, a wipe of any shape, a slide, a push or a fade through a colour).</param>
+    /// <param name="fraction">How far it has gone, 0..1 (clamped).</param>
+    /// <exception cref="ArgumentNullException">Thrown when a name or the transition is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the session has no layer of a given name.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="fraction"/> is NaN.</exception>
+    public void SetLayerTransition(string outgoingLayer, string incomingLayer, DrawingTransition transition, float fraction)
+    {
+        ThrowIfDisposed();
+        CheckTransitionLayers(outgoingLayer, incomingLayer);
+        _renderer.SetLayerTransition(outgoingLayer, incomingLayer, transition, fraction);
+        RaiseRedrawRequested();
+    }
+
+    /// <summary>
+    /// Runs a transition between two of the session's layers whose fraction is a function of the
+    /// session's <see cref="Time"/> (evaluated at every render and export; clamped, NaN counting as 0).
+    /// </summary>
+    /// <param name="outgoingLayer">The name of the layer being left.</param>
+    /// <param name="incomingLayer">The name of the layer arriving.</param>
+    /// <param name="transition">The transition.</param>
+    /// <param name="fractionAt">The fraction at a time, seconds.</param>
+    /// <exception cref="ArgumentNullException">Thrown when a name, the transition or the function is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the session has no layer of a given name.</exception>
+    public void SetLayerTransition(string outgoingLayer, string incomingLayer, DrawingTransition transition, Func<double, float> fractionAt)
+    {
+        ThrowIfDisposed();
+        CheckTransitionLayers(outgoingLayer, incomingLayer);
+        _renderer.SetLayerTransition(outgoingLayer, incomingLayer, transition, fractionAt);
+        RaiseRedrawRequested();
+    }
+
+    /// <summary>
+    /// Runs a transition between two of the session's layers whose fraction follows a float track of
+    /// the session's <see cref="Time"/> (for example eased from 0 to 1 over a second).
+    /// </summary>
+    /// <param name="outgoingLayer">The name of the layer being left.</param>
+    /// <param name="incomingLayer">The name of the layer arriving.</param>
+    /// <param name="transition">The transition.</param>
+    /// <param name="fractionTrack">The fraction over time.</param>
+    /// <exception cref="ArgumentNullException">Thrown when a name, the transition or the track is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the session has no layer of a given name.</exception>
+    public void SetLayerTransition(string outgoingLayer, string incomingLayer, DrawingTransition transition, KeyframeTrack<float> fractionTrack)
+    {
+        if (fractionTrack == null) { throw new ArgumentNullException(nameof(fractionTrack)); }
+        SetLayerTransition(outgoingLayer, incomingLayer, transition, t => fractionTrack.Evaluate(t));
+    }
+
+    /// <summary>Ends the transition between layers: both layers are drawn as they are again.</summary>
+    public void ClearLayerTransition()
+    {
+        ThrowIfDisposed();
+        _renderer.ClearLayerTransition();
+        RaiseRedrawRequested();
+    }
+
+    /// <summary>True while a transition between layers is set.</summary>
+    public bool HasLayerTransition => _renderer.HasLayerTransition;
+
+    private void CheckTransitionLayers(string outgoingLayer, string incomingLayer)
+    {
+        if (outgoingLayer == null) { throw new ArgumentNullException(nameof(outgoingLayer)); }
+        if (incomingLayer == null) { throw new ArgumentNullException(nameof(incomingLayer)); }
+        if (GetLayer(outgoingLayer) == null) { throw new ArgumentException($"The session has no layer named '{outgoingLayer}': add it first.", nameof(outgoingLayer)); }
+        if (GetLayer(incomingLayer) == null) { throw new ArgumentException($"The session has no layer named '{incomingLayer}': add it first.", nameof(incomingLayer)); }
     }
 
     /// <summary>
@@ -1386,6 +1558,21 @@ public sealed class DrawingSession : IDisposable
     {
         ThrowIfDisposed();
         var shape = new BrushStrokeShape(centerX, centerY, length, width, angle, bend, BrushStrokeShape.DefaultProfile, color);
+        CommitShape(shape);
+        return shape;
+    }
+
+    /// <summary>
+    /// Adds a stroke set - tens of thousands of brushstrokes drawn as ONE element by the stroke
+    /// rasteriser - to the active layer (see <see cref="BrushStrokesShape"/>).
+    /// </summary>
+    /// <param name="shape">The stroke set's shape (its set, tips, anchors, pickup and options).</param>
+    /// <returns>The same shape, which <see cref="UndoLastStroke"/> can remove.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="shape"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the session has no active layer.</exception>
+    public BrushStrokesShape DrawBrushStrokes(BrushStrokesShape shape)
+    {
+        if (shape == null) { throw new ArgumentNullException(nameof(shape)); }
         CommitShape(shape);
         return shape;
     }
@@ -1456,6 +1643,7 @@ public sealed class DrawingSession : IDisposable
 
         layer.AddShape(shape);
         lock (_layersLocker) { _strokeOrder.Add(layer); }
+        ReportMissingCharacters(shape);
 
         RaiseDrawingChanged();
         RaiseRedrawRequested();
@@ -1501,6 +1689,43 @@ public sealed class DrawingSession : IDisposable
     {
         ThrowIfDisposed();
         _renderer.Render(canvas, info, Layers, _activeStroke, _activeStrokeLayer?.ColorValue, clearCanvas);
+    }
+
+    /// <summary>
+    /// Renders the drawing onto the given canvas with <see cref="SessionRenderOptions"/>: the
+    /// session's whole picture - the background, the layers and the in-progress stroke - is put
+    /// down as ONE group in the options' blend mode at their opacity (which fades the background
+    /// too, unlike <see cref="Opacity"/>; the two multiply), over whatever the canvas holds; the
+    /// safe-area and debug overlays are drawn afterwards, never blended or faded. With <c>null</c>
+    /// options, or the defaults, this is exactly <see cref="Render(SKCanvas, SKImageInfo, bool)"/>.
+    /// </summary>
+    /// <param name="canvas">The canvas to render onto.</param>
+    /// <param name="info">The image info describing the canvas, including its pixel size.</param>
+    /// <param name="options">How the picture is put onto the canvas; or <c>null</c> for the defaults.</param>
+    /// <param name="clearCanvas">
+    /// When <c>true</c> (the default), the canvas is cleared to <see cref="SurfaceClearColor"/>
+    /// first; pass <c>false</c> to blend the picture over what the canvas already holds (a video
+    /// frame, another session's picture).
+    /// </param>
+    public void Render(SKCanvas canvas, SKImageInfo info, SessionRenderOptions options, bool clearCanvas = true)
+    {
+        ThrowIfDisposed();
+        _renderer.Render(canvas, info, Layers, _activeStroke, _activeStrokeLayer?.ColorValue, clearCanvas, options);
+    }
+
+    /// <summary>
+    /// Renders the drawing onto the given surface with <see cref="SessionRenderOptions"/> (see
+    /// <see cref="Render(SKCanvas, SKImageInfo, SessionRenderOptions, bool)"/>).
+    /// </summary>
+    /// <param name="surface">The surface to render onto.</param>
+    /// <param name="info">The image info describing the surface, including its pixel size.</param>
+    /// <param name="options">How the picture is put onto the surface; or <c>null</c> for the defaults.</param>
+    /// <param name="clearCanvas">When <c>true</c> (the default), the canvas is cleared first.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="surface"/> is null.</exception>
+    public void Render(SKSurface surface, SKImageInfo info, SessionRenderOptions options, bool clearCanvas = true)
+    {
+        if (surface == null) { throw new ArgumentNullException(nameof(surface)); }
+        Render(surface.Canvas, info, options, clearCanvas);
     }
 
     /// <summary>
@@ -2191,7 +2416,7 @@ public sealed class DrawingSession : IDisposable
 
         foreach (DrawingLayer layer in Layers)
         {
-            if (!layer.IsVisible) { continue; }
+            if (!layer.IsVisibleAt(time)) { continue; }
             Matrix3x2 view = _renderer.GetLayerViewMatrix(layer);
             DrawingElement[] elements = layer.GetElements();
             for (int i = 0; i < elements.Length; i++)
@@ -2346,6 +2571,10 @@ public sealed class DrawingSession : IDisposable
                 UpdateAnimatedShapes(child, seconds, depth + 1);
             }
         }
+        else
+        {
+            element.OnSessionTime(seconds);
+        }
     }
 
     private void RaiseRedrawRequested() => RedrawRequested?.Invoke(this, EventArgs.Empty);
@@ -2369,6 +2598,142 @@ public sealed class DrawingSession : IDisposable
     {
         if (IsDisposed) { throw new ObjectDisposedException(nameof(DrawingSession)); }
     }
+
+    #region Reports
+
+    /// <summary>
+    /// Takes the reports made since the last call: problems the session noticed that did not stop
+    /// it drawing - text drawn or laid out with characters its font does not have
+    /// (<see cref="SessionReportKind.MissingCharacters"/>, reported by
+    /// <see cref="LayoutText(string, float, string, TextLayoutOptions)"/>, the
+    /// <see cref="DrawText(string, float, float, float, Color?, TextAlign, float, string)"/> overloads,
+    /// <see cref="DrawTextBlock"/> and <see cref="DrawShape(DrawingShape)"/> of a text shape or
+    /// block) - and the application's own (<see cref="AddReport"/>). Each distinct report (same
+    /// kind, same message) is made ONCE in the session's life, however often its cause recurs.
+    /// Take them after building or drawing and show or log them. Thread-safe.
+    /// </summary>
+    /// <returns>The reports, oldest first; empty when there are none.</returns>
+    public IReadOnlyList<SessionReport> TakeReports()
+    {
+        if (ReportsDocumentWarnings) { ReportDocumentWarnings(); }
+        lock (_reportsLocker)
+        {
+            SessionReport[] reports = _pendingReports.ToArray();
+            _pendingReports.Clear();
+            return reports;
+        }
+    }
+
+    /// <summary>
+    /// Adds a message of the application's own to the session's reports (kind
+    /// <see cref="SessionReportKind.Application"/>), taken by <see cref="TakeReports"/> with the
+    /// session's own; like them, a message already reported in the session's life is not
+    /// reported again.
+    /// </summary>
+    /// <param name="message">The message.</param>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="message"/> is null or white space.</exception>
+    public void AddReport(string message) => Report(new SessionReport(SessionReportKind.Application, message));
+
+    /// <summary>
+    /// Puts the warnings of every loaded document the session draws (an SVG element, a Lottie
+    /// animation) into its reports (<see cref="TakeReports"/>): one
+    /// <see cref="SessionReportKind.DocumentWarning"/> per warning, prefixed <c>"SVG document: "</c>
+    /// or <c>"Lottie document: "</c>, each once in the session's life. The documents are
+    /// looked at when the reports are taken, so warnings a document raises while it is drawn (a
+    /// filter it cannot evaluate) are reported after the frame that drew it. Default <c>false</c>:
+    /// read a document's own warning list yourself.
+    /// </summary>
+    public bool ReportsDocumentWarnings { get; set; }
+
+    private void ReportDocumentWarnings()
+    {
+        foreach (DrawingLayer layer in Layers)
+        {
+            foreach (DrawingElement element in layer.GetElements()) { ReportDocumentWarnings(element); }
+        }
+    }
+
+    private void ReportDocumentWarnings(DrawingElement element)
+    {
+        switch (element)
+        {
+            case DrawingGroup group:
+                foreach (DrawingElement child in group.GetChildren()) { ReportDocumentWarnings(child); }
+                break;
+            case DrawingShape shape when shape.GetDocumentReports() is IReadOnlyList<string> lines:
+                foreach (string line in lines) { Report(new SessionReport(SessionReportKind.DocumentWarning, line)); }
+                break;
+        }
+    }
+
+    //Records a report unless the same one was made before in this session's life
+    internal void Report(SessionReport report)
+    {
+        lock (_reportsLocker)
+        {
+            if (_seenReports.Add(report)) { _pendingReports.Add(report); }
+        }
+    }
+
+    private void ReportMissingCharacters(DrawingShape shape)
+    {
+        switch (shape)
+        {
+            case TextShape text when text.HasMissingCharacters:
+                Report(new SessionReport(SessionReportKind.MissingCharacters,
+                    DescribeMissing(text.Text, text.MissingCharacters, "the font \"" + text.FamilyName + "\"")));
+                break;
+            case TextBlockShape block:
+                ReportMissingCharacters(block.Layout);
+                break;
+        }
+    }
+
+    //Reports the missing characters of every text block in a caption shape, and returns it
+    private DrawingShape ReportCaptionText(DrawingShape shape)
+    {
+        switch (shape)
+        {
+            case TextBlockShape block:
+                ReportMissingCharacters(block.Layout);
+                break;
+            case DrawingGroup group:
+                foreach (DrawingElement child in group.GetChildren())
+                {
+                    if (child is DrawingShape childShape) { ReportCaptionText(childShape); }
+                }
+                break;
+        }
+        return shape;
+    }
+
+    private void ReportMissingCharacters(TextLayoutResult layout)
+    {
+        if (layout == null || !layout.HasMissingCharacters) { return; }
+        Report(new SessionReport(SessionReportKind.MissingCharacters, DescribeMissing(layout.Text, layout.MissingCharacters, "its font")));
+    }
+
+    //"The text "..." uses characters the font "X" does not have: U+65E5 '日'. ..." - each distinct
+    //  character once, at most eight named
+    private static string DescribeMissing(string text, IReadOnlyList<MissingCharacter> missing, string fontDescription)
+    {
+        var distinct = new List<Rune>();
+        foreach (MissingCharacter m in missing)
+        {
+            if (!distinct.Contains(m.Character)) { distinct.Add(m.Character); }
+        }
+        var names = new List<string>();
+        for (int i = 0; i < distinct.Count && i < 8; i++)
+        {
+            names.Add("U+" + distinct[i].Value.ToString("X4", CultureInfo.InvariantCulture) + " '" + distinct[i] + "'");
+        }
+        string list = String.Join(", ", names) + (distinct.Count > 8 ? ", and " + (distinct.Count - 8) + " more" : String.Empty);
+        string shown = text.Length > 40 ? text.Substring(0, 40) + "..." : text;
+        return $"The text \"{shown}\" uses characters {fontDescription} does not have: {list}. They are drawn by the text's missing-character mode "
+            + "(the font's own .notdef glyph unless another mode was chosen); register a font that has them, or draw with MissingCharacterMode.ShowTofu to see where they are.";
+    }
+
+    #endregion
 
     /// <inheritdoc />
     public void Dispose()

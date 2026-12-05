@@ -120,4 +120,47 @@ public class ColorRampTests
         below.Should().Throw<ArgumentOutOfRangeException>();
         nan.Should().Throw<ArgumentOutOfRangeException>();
     }
+
+    [Fact]
+    public void A_ramp_mixes_in_srgb_by_default_and_opts_into_a_space()
+    {
+        //Arrange
+        Color[] colors = { Color.FromRgb(0, 0, 255), Color.FromRgba(250, 240, 20, 200), Color.FromRgb(200, 30, 60) };
+        var ramp = new ColorRamp(colors);
+
+        //Assert
+        ramp.Interpolation.Should().Be(ColorInterpolation.Srgb);
+        foreach (ColorInterpolation space in new[] { ColorInterpolation.LinearRgb, ColorInterpolation.Oklab, ColorInterpolation.Oklch })
+        {
+            ColorRamp perceptual = ramp.WithInterpolation(space);
+            perceptual.Interpolation.Should().Be(space);
+            for (int i = 0; i <= 40; i++)
+            {
+                double t = i / 40.0;
+                int segment = t < 0.5 ? 0 : 1;
+                double u = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+                Color expected = t >= 1.0 ? colors[2] : ColorMix.Mix(colors[segment], colors[segment + 1], (float)u, space);
+                Pixel(perceptual.At(t)).Should().Be(Pixel(expected));
+                Pixel(perceptual.At(t, 9)).Should().Be(new Rgba32(Pixel(expected).R, Pixel(expected).G, Pixel(expected).B, 9));
+            }
+            Pixel(perceptual.At(0.0)).Should().Be(Pixel(colors[0]));
+            Pixel(perceptual.At(1.0)).Should().Be(Pixel(colors[2]));
+        }
+    }
+
+    [Fact]
+    public void A_ramp_with_srgb_chosen_is_the_default_ramp()
+    {
+        //Arrange
+        var ramp = new ColorRamp(Color.Red, Color.Blue, Color.Lime);
+        var chosen = new ColorRamp(ramp.GetStops(), ColorInterpolation.Srgb);
+
+        //Act + Assert
+        for (int i = 0; i <= 50; i++)
+        {
+            Pixel(chosen.At(i / 50.0)).Should().Be(Pixel(ramp.At(i / 50.0)));
+        }
+        Action wrong = () => ramp.WithInterpolation((ColorInterpolation)9);
+        wrong.Should().Throw<ArgumentOutOfRangeException>();
+    }
 }

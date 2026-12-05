@@ -14,7 +14,7 @@
     SkiaSharp native assets match the SkiaSharp version CodeBrix.Imaging.Drawing depends on.
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.Imaging.Drawing.ApacheLicenseForever" Version="1.0.323.291" />
+    <PackageReference Include="CodeBrix.Imaging.Drawing.ApacheLicenseForever" Version="1.0.336.168" />
     <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.275.85" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.153.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.153.1" />
@@ -42,5 +42,14 @@
     </ItemGroup>
     <Copy SourceFiles="@(NoSkiaPainterFile)" DestinationFiles="@(NoSkiaPainterFile->'$(OutDir)noskia\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging.Drawing (and the CodeBrix.Imaging it depends on) is published;
+    then pin the published version and remove this (both projects of this sample carry the same block - search for
+    "TEMPORARY: local feed"). The scenes of today's additions need the unpublished library API.
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
 
 </Project>

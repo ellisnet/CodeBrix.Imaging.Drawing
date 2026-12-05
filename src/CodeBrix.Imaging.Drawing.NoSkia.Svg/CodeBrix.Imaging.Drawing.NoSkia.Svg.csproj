@@ -18,6 +18,13 @@
       package (see that project's packaging targets); it is never packed on its own.
     -->
     <IsPackable>false</IsPackable>
+    <!--
+      NOSKIA selects this package's names in the sources this assembly shares with the Skia
+      flavour's SVG assembly (CodeBrix.Imaging.Drawing.Svg links the vendored compiler, the
+      facade and the backend-neutral parts of Rendering/ from here) - exactly as the symbol
+      does for the drawing-session sources in CodeBrix.Imaging.Drawing.NoSkia.
+    -->
+    <DefineConstants>$(DefineConstants);NOSKIA</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,5 +34,13 @@
   <ItemGroup>
     <ProjectReference Include="..\CodeBrix.Imaging.Drawing.NoSkia\CodeBrix.Imaging.Drawing.NoSkia.csproj" />
   </ItemGroup>
+
+  <!--
+    TEMPORARY: local feed until CodeBrix.Imaging is published; then pin the published version and remove this
+    (the same block is in every library and test project of this repo - search for "TEMPORARY: local feed").
+  -->
+  <PropertyGroup Condition="Exists('$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed')">
+    <RestoreAdditionalProjectSources>$(HOME)/ClaudeHome/webgpu-drawing-parity-2026-12-01/local-feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
 
 </Project>

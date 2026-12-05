@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">
+  <!-- Written for this repository's tests: mix-blend-mode on elements and an isolated group. -->
+  <style>.screen { mix-blend-mode: screen; }</style>
+  <rect width="240" height="120" fill="#f4f0e8"/>
+  <g>
+    <circle cx="45" cy="50" r="32" fill="#ff4040"/>
+    <circle cx="75" cy="50" r="32" fill="#40c0ff" style="mix-blend-mode: multiply"/>
+    <circle cx="60" cy="78" r="32" fill="#ffd030" mix-blend-mode="multiply"/>
+  </g>
+  <rect x="120" y="10" width="110" height="100" fill="#202040"/>
+  <g>
+    <circle cx="155" cy="50" r="28" fill="#ff4040" class="screen"/>
+    <circle cx="185" cy="50" r="28" fill="#40ff60" class="screen"/>
+    <circle cx="170" cy="76" r="28" fill="#4060ff" class="screen"/>
+  </g>
+  <g style="isolation: isolate">
+    <rect x="10" y="98" width="60" height="16" fill="#00a0a0"/>
+    <rect x="40" y="102" width="60" height="16" fill="#ff8000" style="mix-blend-mode: difference"/>
+  </g>
+</svg>

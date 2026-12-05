@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace CodeBrix.Imaging.Drawing.NoSkia;
 
 /// <summary>
@@ -37,4 +39,19 @@ public abstract class DrawingImageFilter
     /// </param>
     /// <returns>A new bitmap holding the filtered content.</returns>
     public abstract DrawingBitmap Apply(DrawingBitmap source, float deviceScale);
+
+    /// <summary>
+    /// Applies the effect to a layer's pixels, knowing the whole transform in force when the
+    /// layer opened - what a filter needs to place content of its own (a picture or image
+    /// input, a clip region) where the layer's content is, under a translated canvas. This is
+    /// what <see cref="DrawingCanvas"/> calls; the default forwards to
+    /// <see cref="Apply(DrawingBitmap, float)"/>, so a filter that only scales its parameters
+    /// need not override it.
+    /// </summary>
+    /// <param name="source">The layer's rendered content.</param>
+    /// <param name="deviceScale">The device pixels per user unit in force when the layer opened.</param>
+    /// <param name="layerMatrix">The canvas transform in force when the layer opened (user units to device pixels).</param>
+    /// <returns>A new bitmap holding the filtered content.</returns>
+    public virtual DrawingBitmap Apply(DrawingBitmap source, float deviceScale, Matrix3x2 layerMatrix)
+        => Apply(source, deviceScale);
 }

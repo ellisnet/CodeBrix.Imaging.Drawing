@@ -12,7 +12,8 @@ namespace CodeBrix.Imaging.Drawing.Captions;
 /// Burns a <see cref="CaptionTrack"/> into frames: for any time it builds the shapes that show the
 /// cues active then - each cue's text laid out (<see cref="TextLayoutEngine"/>) and wrapped to the
 /// style's width, on an optional rounded box, placed with a <see cref="DrawingLayout"/> anchor
-/// relative to the frame or its safe area. Cues showing at the same time and sharing a position
+/// relative to the frame or its safe area (or, with <see cref="CaptionStyle.Placement"/> =
+/// <see cref="CaptionPlacement.Frame"/>, the frame kept the style's margin from its edges). Cues showing at the same time and sharing a position
 /// are stacked into one column, the earliest on top. Everything is a pure function of the time, in
 /// fonts the caller registered, so frames render the same in any order and in both packages.
 /// <para>
@@ -108,6 +109,7 @@ public sealed class CaptionPresenter
         public CaptionStyle Style;
         public float Size;
         public LayoutPosition Position;
+        public RectangleF Reference;
         public SizeF BoxSize;
     }
 
@@ -119,7 +121,7 @@ public sealed class CaptionPresenter
         if (cue.Style != null) { style.Validate(); }
         float size = style.Size > 0f ? style.Size : Math.Max(1f, Layout.ShortSide * 0.045f);
         LayoutPosition position = cue.Position ?? style.Position;
-        RectangleF reference = Layout.GetRectangle(position.Reference);
+        RectangleF reference = GetReference(style, size, position);
         float padX = style.PaddingX * size;
         float padY = style.PaddingY * size;
         var options = new TextLayoutOptions
@@ -129,6 +131,8 @@ public sealed class CaptionPresenter
             LineSpacing = style.LineSpacing,
             MaxLines = style.MaxLines,
             Trimming = style.MaxLines > 0 ? TextTrimming.WordEllipsis : TextTrimming.None,
+            Shaping = style.Shaping,
+            MissingCharacters = style.MissingCharacters,
         };
         TextLayoutResult text = TextLayoutEngine.Layout(Fonts, cue.Text, size, style.FamilyName, options);
         box = new CueBox
@@ -137,6 +141,7 @@ public sealed class CaptionPresenter
             Style = style,
             Size = size,
             Position = position,
+            Reference = reference,
             BoxSize = new SizeF(text.ContentBounds.Width + (2f * padX), text.ContentBounds.Height + (2f * padY)),
         };
         _cueBoxes[index] = box;
@@ -147,25 +152,26 @@ public sealed class CaptionPresenter
     {
         var group = new DrawingGroup();
 
-        //Cues sharing a position stack into one column, in start order, the earliest on top
-        var columns = new List<(LayoutPosition Position, List<CueBox> Boxes)>();
+        //Cues sharing a position (and the rectangle it is measured in) stack into one column, in
+        //  start order, the earliest on top
+        var columns = new List<(LayoutPosition Position, RectangleF Reference, List<CueBox> Boxes)>();
         foreach (int index in active)
         {
             CueBox box = GetCueBox(index);
             List<CueBox> column = null;
-            foreach ((LayoutPosition position, List<CueBox> boxes) in columns)
+            foreach ((LayoutPosition position, RectangleF reference, List<CueBox> boxes) in columns)
             {
-                if (position == box.Position) { column = boxes; break; }
+                if (position == box.Position && reference == box.Reference) { column = boxes; break; }
             }
             if (column == null)
             {
                 column = new List<CueBox>();
-                columns.Add((box.Position, column));
+                columns.Add((box.Position, box.Reference, column));
             }
             column.Add(box);
         }
 
-        foreach ((LayoutPosition position, List<CueBox> boxes) in columns)
+        foreach ((LayoutPosition position, RectangleF reference, List<CueBox> boxes) in columns)
         {
             float spacing = _style.CueSpacing * boxes[0].Size;
             float width = 0f, height = 0f;
@@ -175,7 +181,9 @@ public sealed class CaptionPresenter
                 height += box.BoxSize.Height;
             }
             height += spacing * (boxes.Count - 1);
-            RectangleF stack = Layout.PlaceBox(new SizeF(width, height), position);
+            RectangleF stack = reference == Layout.GetRectangle(position.Reference)
+                ? Layout.PlaceBox(new SizeF(width, height), position)
+                : PlaceBox(reference, new SizeF(width, height), position);
             float y = stack.Y;
             foreach (CueBox box in boxes)
             {
@@ -185,6 +193,28 @@ public sealed class CaptionPresenter
             }
         }
         return group;
+    }
+
+    //The rectangle a cue's position is measured in: the frame for a frame position; for a safe-area
+    //  position the safe area, or with the frame placement the frame kept the margin from its edges
+    private RectangleF GetReference(CaptionStyle style, float size, LayoutPosition position)
+    {
+        if (position.Reference != LayoutReference.SafeArea || style.Placement == CaptionPlacement.SafeArea)
+        {
+            return Layout.GetRectangle(position.Reference);
+        }
+        RectangleF frame = Layout.Frame;
+        float margin = style.Margin * size;
+        return new RectangleF(frame.X + margin, frame.Y + margin, Math.Max(0f, frame.Width - (2f * margin)), Math.Max(0f, frame.Height - (2f * margin)));
+    }
+
+    //DrawingLayout.PlaceBox's arithmetic with the reference rectangle given
+    private static RectangleF PlaceBox(RectangleF reference, SizeF size, LayoutPosition position)
+    {
+        PointF anchor = position.Anchor.PointIn(reference);
+        float x = anchor.X + (position.FractionOffset.X * reference.Width) + position.Offset.X;
+        float y = anchor.Y + (position.FractionOffset.Y * reference.Height) + position.Offset.Y;
+        return new RectangleF(x - (position.Anchor.X * size.Width), y - (position.Anchor.Y * size.Height), size.Width, size.Height);
     }
 
     private static void AddCue(DrawingGroup group, CueBox box, RectangleF rect)

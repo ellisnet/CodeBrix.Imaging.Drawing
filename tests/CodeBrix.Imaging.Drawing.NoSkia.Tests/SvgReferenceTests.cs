@@ -1,9 +1,13 @@
 using System.Collections.Generic;
 using System.IO;
-using CodeBrix.Imaging.Drawing.NoSkia.Svg;
 using CodeBrix.Imaging.Drawing.TestSupport;
 using SilverAssertions;
 using Xunit;
+#if NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+using CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.Tests;
 

@@ -48,12 +48,12 @@ internal abstract record SKImageFilter : IDeepCloneable<SKImageFilter>
         => new ColorFilterImageFilter(cf, input, cropRect);
 
     // <summary>Creates a dilation (grow) morphology image filter.</summary>
-    // <param name="radiusX">The dilation radius in the X direction.</param>
-    // <param name="radiusY">The dilation radius in the Y direction.</param>
+    // <param name="radiusX">The dilation radius in the X direction, in user units (not truncated; a renderer rounds it at device scale).</param>
+    // <param name="radiusY">The dilation radius in the Y direction, in user units (not truncated; a renderer rounds it at device scale).</param>
     // <param name="input">The optional input image filter.</param>
     // <param name="cropRect">The optional crop rectangle.</param>
     // <returns>A new <see cref="SKImageFilter"/> instance.</returns>
-    public static SKImageFilter CreateDilate(int radiusX, int radiusY, SKImageFilter input = null, SKRect? cropRect = null)
+    public static SKImageFilter CreateDilate(float radiusX, float radiusY, SKImageFilter input = null, SKRect? cropRect = null) //was previously: CreateDilate(int radiusX, int radiusY, ...)
         => new DilateImageFilter(radiusX, radiusY, input, cropRect);
 
     // <summary>Creates a displacement map effect image filter.</summary>
@@ -91,12 +91,12 @@ internal abstract record SKImageFilter : IDeepCloneable<SKImageFilter>
         => new DistantLitSpecularImageFilter(direction, lightColor, surfaceScale, ks, shininess, input, cropRect);
 
     // <summary>Creates an erosion (shrink) morphology image filter.</summary>
-    // <param name="radiusX">The erosion radius in the X direction.</param>
-    // <param name="radiusY">The erosion radius in the Y direction.</param>
+    // <param name="radiusX">The erosion radius in the X direction, in user units (not truncated; a renderer rounds it at device scale).</param>
+    // <param name="radiusY">The erosion radius in the Y direction, in user units (not truncated; a renderer rounds it at device scale).</param>
     // <param name="input">The optional input image filter.</param>
     // <param name="cropRect">The optional crop rectangle.</param>
     // <returns>A new <see cref="SKImageFilter"/> instance.</returns>
-    public static SKImageFilter CreateErode(int radiusX, int radiusY, SKImageFilter input = null, SKRect? cropRect = null)
+    public static SKImageFilter CreateErode(float radiusX, float radiusY, SKImageFilter input = null, SKRect? cropRect = null) //was previously: CreateErode(int radiusX, int radiusY, ...)
         => new ErodeImageFilter(radiusX, radiusY, input, cropRect);
 
     // <summary>Creates an image filter from an image with source and destination rectangles.</summary>
@@ -241,20 +241,20 @@ internal abstract record SKImageFilter : IDeepCloneable<SKImageFilter>
                 ColorFilterImageFilter colorFilterImageFilter => new ColorFilterImageFilter(colorFilterImageFilter.ColorFilter?.DeepClone(context), colorFilterImageFilter.Input?.DeepClone(context), colorFilterImageFilter.Clip),
                 DilateImageFilter dilateImageFilter => new DilateImageFilter(dilateImageFilter.RadiusX, dilateImageFilter.RadiusY, dilateImageFilter.Input?.DeepClone(context), dilateImageFilter.Clip),
                 DisplacementMapEffectImageFilter displacementMapEffectImageFilter => new DisplacementMapEffectImageFilter(displacementMapEffectImageFilter.XChannelSelector, displacementMapEffectImageFilter.YChannelSelector, displacementMapEffectImageFilter.Scale, displacementMapEffectImageFilter.Displacement?.DeepClone(context), displacementMapEffectImageFilter.Input?.DeepClone(context), displacementMapEffectImageFilter.Clip),
-                DistantLitDiffuseImageFilter distantLitDiffuseImageFilter => new DistantLitDiffuseImageFilter(distantLitDiffuseImageFilter.Direction, distantLitDiffuseImageFilter.LightColor, distantLitDiffuseImageFilter.SurfaceScale, distantLitDiffuseImageFilter.Kd, distantLitDiffuseImageFilter.Input?.DeepClone(context), distantLitDiffuseImageFilter.Clip),
-                DistantLitSpecularImageFilter distantLitSpecularImageFilter => new DistantLitSpecularImageFilter(distantLitSpecularImageFilter.Direction, distantLitSpecularImageFilter.LightColor, distantLitSpecularImageFilter.SurfaceScale, distantLitSpecularImageFilter.Ks, distantLitSpecularImageFilter.Shininess, distantLitSpecularImageFilter.Input?.DeepClone(context), distantLitSpecularImageFilter.Clip),
+                DistantLitDiffuseImageFilter distantLitDiffuseImageFilter => new DistantLitDiffuseImageFilter(distantLitDiffuseImageFilter.Direction, distantLitDiffuseImageFilter.LightColor, distantLitDiffuseImageFilter.SurfaceScale, distantLitDiffuseImageFilter.Kd, distantLitDiffuseImageFilter.Input?.DeepClone(context), distantLitDiffuseImageFilter.Clip) { KernelUnitLength = distantLitDiffuseImageFilter.KernelUnitLength },
+                DistantLitSpecularImageFilter distantLitSpecularImageFilter => new DistantLitSpecularImageFilter(distantLitSpecularImageFilter.Direction, distantLitSpecularImageFilter.LightColor, distantLitSpecularImageFilter.SurfaceScale, distantLitSpecularImageFilter.Ks, distantLitSpecularImageFilter.Shininess, distantLitSpecularImageFilter.Input?.DeepClone(context), distantLitSpecularImageFilter.Clip) { KernelUnitLength = distantLitSpecularImageFilter.KernelUnitLength },
                 ErodeImageFilter erodeImageFilter => new ErodeImageFilter(erodeImageFilter.RadiusX, erodeImageFilter.RadiusY, erodeImageFilter.Input?.DeepClone(context), erodeImageFilter.Clip),
                 ImageImageFilter imageImageFilter => new ImageImageFilter(imageImageFilter.Image?.DeepClone(context), imageImageFilter.Src, imageImageFilter.Dst, imageImageFilter.FilterQuality),
-                MatrixConvolutionImageFilter matrixConvolutionImageFilter => new MatrixConvolutionImageFilter(matrixConvolutionImageFilter.KernelSize, CloneHelpers.CloneArray(matrixConvolutionImageFilter.Kernel, context), matrixConvolutionImageFilter.Gain, matrixConvolutionImageFilter.Bias, matrixConvolutionImageFilter.KernelOffset, matrixConvolutionImageFilter.TileMode, matrixConvolutionImageFilter.ConvolveAlpha, matrixConvolutionImageFilter.Input?.DeepClone(context), matrixConvolutionImageFilter.Clip),
+                MatrixConvolutionImageFilter matrixConvolutionImageFilter => new MatrixConvolutionImageFilter(matrixConvolutionImageFilter.KernelSize, CloneHelpers.CloneArray(matrixConvolutionImageFilter.Kernel, context), matrixConvolutionImageFilter.Gain, matrixConvolutionImageFilter.Bias, matrixConvolutionImageFilter.KernelOffset, matrixConvolutionImageFilter.TileMode, matrixConvolutionImageFilter.ConvolveAlpha, matrixConvolutionImageFilter.Input?.DeepClone(context), matrixConvolutionImageFilter.Clip) { KernelUnitLength = matrixConvolutionImageFilter.KernelUnitLength },
                 MergeImageFilter mergeImageFilter => new MergeImageFilter(CloneHelpers.CloneArray(mergeImageFilter.Filters, context, filter => filter.DeepClone(context)), mergeImageFilter.Clip),
                 OffsetImageFilter offsetImageFilter => new OffsetImageFilter(offsetImageFilter.Dx, offsetImageFilter.Dy, offsetImageFilter.Input?.DeepClone(context), offsetImageFilter.Clip),
                 PaintImageFilter paintImageFilter => new PaintImageFilter(paintImageFilter.Paint?.DeepClone(context), paintImageFilter.Clip),
                 ShaderImageFilter shaderImageFilter => new ShaderImageFilter(shaderImageFilter.Shader?.DeepClone(context), shaderImageFilter.Dither, shaderImageFilter.Clip),
                 PictureImageFilter pictureImageFilter => new PictureImageFilter(pictureImageFilter.Picture?.DeepClone(context), pictureImageFilter.Clip),
-                PointLitDiffuseImageFilter pointLitDiffuseImageFilter => new PointLitDiffuseImageFilter(pointLitDiffuseImageFilter.Location, pointLitDiffuseImageFilter.LightColor, pointLitDiffuseImageFilter.SurfaceScale, pointLitDiffuseImageFilter.Kd, pointLitDiffuseImageFilter.Input?.DeepClone(context), pointLitDiffuseImageFilter.Clip),
-                PointLitSpecularImageFilter pointLitSpecularImageFilter => new PointLitSpecularImageFilter(pointLitSpecularImageFilter.Location, pointLitSpecularImageFilter.LightColor, pointLitSpecularImageFilter.SurfaceScale, pointLitSpecularImageFilter.Ks, pointLitSpecularImageFilter.Shininess, pointLitSpecularImageFilter.Input?.DeepClone(context), pointLitSpecularImageFilter.Clip),
-                SpotLitDiffuseImageFilter spotLitDiffuseImageFilter => new SpotLitDiffuseImageFilter(spotLitDiffuseImageFilter.Location, spotLitDiffuseImageFilter.Target, spotLitDiffuseImageFilter.SpecularExponent, spotLitDiffuseImageFilter.CutoffAngle, spotLitDiffuseImageFilter.LightColor, spotLitDiffuseImageFilter.SurfaceScale, spotLitDiffuseImageFilter.Kd, spotLitDiffuseImageFilter.Input?.DeepClone(context), spotLitDiffuseImageFilter.Clip),
-                SpotLitSpecularImageFilter spotLitSpecularImageFilter => new SpotLitSpecularImageFilter(spotLitSpecularImageFilter.Location, spotLitSpecularImageFilter.Target, spotLitSpecularImageFilter.SpecularExponent, spotLitSpecularImageFilter.CutoffAngle, spotLitSpecularImageFilter.LightColor, spotLitSpecularImageFilter.SurfaceScale, spotLitSpecularImageFilter.Ks, spotLitSpecularImageFilter.Shininess, spotLitSpecularImageFilter.Input?.DeepClone(context), spotLitSpecularImageFilter.Clip),
+                PointLitDiffuseImageFilter pointLitDiffuseImageFilter => new PointLitDiffuseImageFilter(pointLitDiffuseImageFilter.Location, pointLitDiffuseImageFilter.LightColor, pointLitDiffuseImageFilter.SurfaceScale, pointLitDiffuseImageFilter.Kd, pointLitDiffuseImageFilter.Input?.DeepClone(context), pointLitDiffuseImageFilter.Clip) { KernelUnitLength = pointLitDiffuseImageFilter.KernelUnitLength },
+                PointLitSpecularImageFilter pointLitSpecularImageFilter => new PointLitSpecularImageFilter(pointLitSpecularImageFilter.Location, pointLitSpecularImageFilter.LightColor, pointLitSpecularImageFilter.SurfaceScale, pointLitSpecularImageFilter.Ks, pointLitSpecularImageFilter.Shininess, pointLitSpecularImageFilter.Input?.DeepClone(context), pointLitSpecularImageFilter.Clip) { KernelUnitLength = pointLitSpecularImageFilter.KernelUnitLength },
+                SpotLitDiffuseImageFilter spotLitDiffuseImageFilter => new SpotLitDiffuseImageFilter(spotLitDiffuseImageFilter.Location, spotLitDiffuseImageFilter.Target, spotLitDiffuseImageFilter.SpecularExponent, spotLitDiffuseImageFilter.CutoffAngle, spotLitDiffuseImageFilter.LightColor, spotLitDiffuseImageFilter.SurfaceScale, spotLitDiffuseImageFilter.Kd, spotLitDiffuseImageFilter.Input?.DeepClone(context), spotLitDiffuseImageFilter.Clip) { KernelUnitLength = spotLitDiffuseImageFilter.KernelUnitLength },
+                SpotLitSpecularImageFilter spotLitSpecularImageFilter => new SpotLitSpecularImageFilter(spotLitSpecularImageFilter.Location, spotLitSpecularImageFilter.Target, spotLitSpecularImageFilter.SpecularExponent, spotLitSpecularImageFilter.CutoffAngle, spotLitSpecularImageFilter.LightColor, spotLitSpecularImageFilter.SurfaceScale, spotLitSpecularImageFilter.Ks, spotLitSpecularImageFilter.Shininess, spotLitSpecularImageFilter.Input?.DeepClone(context), spotLitSpecularImageFilter.Clip) { KernelUnitLength = spotLitSpecularImageFilter.KernelUnitLength },
                 TileImageFilter tileImageFilter => new TileImageFilter(tileImageFilter.Src, tileImageFilter.Dst, tileImageFilter.Input?.DeepClone(context)),
                 _ => throw new NotSupportedException($"Unsupported {nameof(SKImageFilter)} type: {GetType().Name}.")
             };
@@ -301,11 +301,11 @@ internal record BlurImageFilter(float SigmaX, float SigmaY, SKImageFilter Input,
 internal record ColorFilterImageFilter(SKColorFilter ColorFilter, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
 
 // <summary>An image filter that applies a dilation morphology operation.</summary>
-// <param name="RadiusX">The dilation radius in the X direction.</param>
-// <param name="RadiusY">The dilation radius in the Y direction.</param>
+// <param name="RadiusX">The dilation radius in the X direction, in user units (fractional values are kept; a renderer rounds them at device scale).</param>
+// <param name="RadiusY">The dilation radius in the Y direction, in user units (fractional values are kept; a renderer rounds them at device scale).</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record DilateImageFilter(int RadiusX, int RadiusY, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record DilateImageFilter(float RadiusX, float RadiusY, SKImageFilter Input, SKRect? Clip) : SKImageFilter; //was previously: DilateImageFilter(int RadiusX, int RadiusY, ...)
 
 // <summary>An image filter that displaces pixels using a displacement map.</summary>
 // <param name="XChannelSelector">The color channel used for X displacement.</param>
@@ -323,7 +323,15 @@ internal record DisplacementMapEffectImageFilter(SKColorChannel XChannelSelector
 // <param name="Kd">The diffuse reflection coefficient.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record DistantLitDiffuseImageFilter(SKPoint3 Direction, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record DistantLitDiffuseImageFilter(SKPoint3 Direction, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feDiffuseLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that applies distant light specular lighting.</summary>
 // <param name="Direction">The direction of the distant light source.</param>
@@ -333,14 +341,22 @@ internal record DistantLitDiffuseImageFilter(SKPoint3 Direction, SKColor LightCo
 // <param name="Shininess">The specular shininess exponent.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record DistantLitSpecularImageFilter(SKPoint3 Direction, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record DistantLitSpecularImageFilter(SKPoint3 Direction, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feSpecularLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that applies an erosion morphology operation.</summary>
-// <param name="RadiusX">The erosion radius in the X direction.</param>
-// <param name="RadiusY">The erosion radius in the Y direction.</param>
+// <param name="RadiusX">The erosion radius in the X direction, in user units (fractional values are kept; a renderer rounds them at device scale).</param>
+// <param name="RadiusY">The erosion radius in the Y direction, in user units (fractional values are kept; a renderer rounds them at device scale).</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record ErodeImageFilter(int RadiusX, int RadiusY, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record ErodeImageFilter(float RadiusX, float RadiusY, SKImageFilter Input, SKRect? Clip) : SKImageFilter; //was previously: ErodeImageFilter(int RadiusX, int RadiusY, ...)
 
 // <summary>An image filter created from a source image.</summary>
 // <param name="Image">The source image.</param>
@@ -359,7 +375,15 @@ internal record ImageImageFilter(SKImage Image, SKRect Src, SKRect Dst, SKFilter
 // <param name="ConvolveAlpha">Whether to convolve the alpha channel.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record MatrixConvolutionImageFilter(SKSizeI KernelSize, float[] Kernel, float Gain, float Bias, SKPointI KernelOffset, SKShaderTileMode TileMode, bool ConvolveAlpha, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record MatrixConvolutionImageFilter(SKSizeI KernelSize, float[] Kernel, float Gain, float Bias, SKPointI KernelOffset, SKShaderTileMode TileMode, bool ConvolveAlpha, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feConvolveMatrix primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that merges multiple image filters.</summary>
 // <param name="Filters">The image filters to merge.</param>
@@ -396,7 +420,15 @@ internal record PictureImageFilter(SKPicture Picture, SKRect? Clip) : SKImageFil
 // <param name="Kd">The diffuse reflection coefficient.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record PointLitDiffuseImageFilter(SKPoint3 Location, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record PointLitDiffuseImageFilter(SKPoint3 Location, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feDiffuseLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that applies point light specular lighting.</summary>
 // <param name="Location">The position of the point light source.</param>
@@ -406,7 +438,15 @@ internal record PointLitDiffuseImageFilter(SKPoint3 Location, SKColor LightColor
 // <param name="Shininess">The specular shininess exponent.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record PointLitSpecularImageFilter(SKPoint3 Location, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record PointLitSpecularImageFilter(SKPoint3 Location, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feSpecularLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that applies spot light diffuse lighting.</summary>
 // <param name="Location">The position of the spot light source.</param>
@@ -418,7 +458,15 @@ internal record PointLitSpecularImageFilter(SKPoint3 Location, SKColor LightColo
 // <param name="Kd">The diffuse reflection coefficient.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record SpotLitDiffuseImageFilter(SKPoint3 Location, SKPoint3 Target, float SpecularExponent, float CutoffAngle, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record SpotLitDiffuseImageFilter(SKPoint3 Location, SKPoint3 Target, float SpecularExponent, float CutoffAngle, SKColor LightColor, float SurfaceScale, float Kd, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feDiffuseLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that applies spot light specular lighting.</summary>
 // <param name="Location">The position of the spot light source.</param>
@@ -431,7 +479,15 @@ internal record SpotLitDiffuseImageFilter(SKPoint3 Location, SKPoint3 Target, fl
 // <param name="Shininess">The specular shininess exponent.</param>
 // <param name="Input">The input image filter.</param>
 // <param name="Clip">The optional clip rectangle.</param>
-internal record SpotLitSpecularImageFilter(SKPoint3 Location, SKPoint3 Target, float SpecularExponent, float CutoffAngle, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter;
+internal record SpotLitSpecularImageFilter(SKPoint3 Location, SKPoint3 Target, float SpecularExponent, float CutoffAngle, SKColor LightColor, float SurfaceScale, float Ks, float Shininess, SKImageFilter Input, SKRect? Clip) : SKImageFilter
+{
+    // <summary>
+    // The kernelUnitLength of the feSpecularLighting primitive, in user units (dx, dy), or <c>null</c> when the
+    // document does not set a valid one (the kernel then steps one device pixel). The native Skia
+    // backend cannot apply it; it is carried for backends that can.
+    // </summary>
+    public SKSize? KernelUnitLength { get; init; }
+}
 
 // <summary>An image filter that tiles the input within a destination rectangle.</summary>
 // <param name="Src">The source rectangle.</param>

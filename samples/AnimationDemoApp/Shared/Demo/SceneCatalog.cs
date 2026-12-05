@@ -64,6 +64,22 @@ internal sealed class SceneCatalog : IDisposable
         ("path-queries", () => new PathQueriesScene()),
         ("layer-visibility", () => new LayerVisibilityScene()),
         ("frame-cache", () => new FrameCacheScene()),
+        ("blend-modes", () => new BlendModeScene()),
+        ("stroke-widths", () => new StrokeWidthScene()),
+        ("sketch", () => new SketchScene()),
+        ("colour-spaces", () => new ColorSpaceScene()),
+        ("looks-wipes", () => new LooksWipeScene()),
+        ("frame-ops", () => new FrameOperationsScene()),
+        ("layer-transitions", () => new LayerTransitionScene()),
+        ("noise-ownership", () => new NoiseShapeScene()),
+        ("stroke-painting", () => new StrokePaintingScene()),
+        ("stroke-morph", () => new StrokeMorphScene()),
+        ("water", () => new WaterScene()),
+        ("text-shaping", () => new TextShapingScene()),
+        ("variable-font", () => new VariableFontScene()),
+        ("svg-animated", () => new SvgAnimatedScene()),
+        ("svg-filters", () => new SvgFilterScene()),
+        ("lottie", () => new LottieScene()),
     };
 
     private readonly List<DemoScene> scenes = new List<DemoScene>();

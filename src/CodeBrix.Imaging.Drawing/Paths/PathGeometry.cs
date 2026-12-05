@@ -451,6 +451,38 @@ public sealed class PathGeometry
     }
 
     /// <summary>
+    /// The same path with fewer points (not <see cref="Simplify(float)"/>, which removes
+    /// overlaps): in each run of straight lines, a point is dropped when it lies within
+    /// <paramref name="tolerance"/> of the line that replaces it (Ramer-Douglas-Peucker), so no
+    /// point of the path moves farther than the tolerance from the result - for the dense polygons
+    /// path combining, stroke outlines and sketching make. Curves, and the points where they start
+    /// and end, are kept as they are; so are each contour's start point (where trimming and
+    /// dashing start) and the fill rule. A closed contour of lines keeps at least three points (a
+    /// triangle), an open run its two ends. Computed in shared double arithmetic (identical in both
+    /// packages).
+    /// </summary>
+    /// <param name="tolerance">The largest distance a dropped point may lie from the result, in the path's units; a value that is not a positive finite number returns the path unchanged.</param>
+    /// <returns>The reduced path (this one when nothing can be reduced by that tolerance).</returns>
+    public PathGeometry ReducePoints(float tolerance) => PathPointReducer.Reduce(this, tolerance);
+
+    /// <summary>
+    /// The path SKETCHED: roughened as by a hand drawing it - an ordinary path (stroke it, fill it,
+    /// trim it for a draw-on, dash it, morph it), with <see cref="SketchOptions.Passes"/> roughened
+    /// copies of every contour. Sharp corners (turns sharper than
+    /// <see cref="SketchOptions.CornerAngle"/>) stay sharp points; gentler turns are smoothed
+    /// through; each run between corners is resampled every <see cref="SketchOptions.WobbleLength"/>
+    /// and each sample pushed sideways by up to <see cref="SketchOptions.Roughness"/>, by a
+    /// deterministic hash of the seed, pass, contour and sample. The same options and path give
+    /// the same result. It roughens the PATH, not the pen: stroked, the line keeps an even width.
+    /// For "boiling", sketch with <see cref="SketchOptions.Boiled(double, float)"/> of the frame's
+    /// time each frame. The fill rule is kept; an empty path gives an empty path.
+    /// </summary>
+    /// <param name="options">The settings; or <c>null</c> for the defaults.</param>
+    /// <returns>The sketched path.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when a setting is out of range (the message says which and what to do).</exception>
+    public PathGeometry Sketch(SketchOptions options = null) => PathSketcher.Sketch(this, options ?? new SketchOptions());
+
+    /// <summary>
     /// The geometry with every point passed through a matrix (row-vector convention, as
     /// <see cref="CodeBrix.Imaging.Drawing.Models.DrawingTransform.ToMatrix"/> returns) - exact
     /// for curves, because an affine map of a Bezier curve is the curve of its mapped points.

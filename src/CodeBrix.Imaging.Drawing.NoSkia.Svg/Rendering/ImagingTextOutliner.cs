@@ -7,7 +7,7 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
 
 // <summary>
 // Turns the text runs recorded in a display list into filled outlines, using the fonts an
-// <see cref="ImagingSvgAssetLoader"/> resolves from its <see cref="NoSkiaFontRegistry"/>.
+// <see cref="ImagingSvgAssetLoader"/> resolves from its <see cref="SvgFontRegistry"/>.
 // This is the SVG assembly's implementation of the core assembly's only text seam,
 // <see cref="IDrawingTextOutliner"/>: a text command carries the outliner that recorded
 // it, so the command can still be outlined for as long as the picture is alive - after

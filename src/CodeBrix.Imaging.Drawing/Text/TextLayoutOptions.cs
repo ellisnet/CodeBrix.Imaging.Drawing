@@ -4,9 +4,9 @@ namespace CodeBrix.Imaging.Drawing.Text;
 
 /// <summary>
 /// The settings that control how <see cref="TextLayoutEngine"/> lays a block of text out:
-/// the width to wrap within, the box height, line limits, alignment, line spacing, trimming
-/// and kerning. Every property has a default, so <c>new TextLayoutOptions()</c> lays the text
-/// out unwrapped, left-aligned and kerned. The engine copies the values it uses, so an options
+/// the width to wrap within, the box height, line limits, alignment, line spacing, trimming,
+/// kerning and the shaping mode. Every property has a default, so <c>new TextLayoutOptions()</c> lays the text
+/// out unwrapped, left-aligned, kerned and shaped as whole paragraphs. The engine copies the values it uses, so an options
 /// object can be changed and reused for the next layout.
 /// </summary>
 public sealed class TextLayoutOptions
@@ -61,6 +61,25 @@ public sealed class TextLayoutOptions
     /// </summary>
     public bool Kerning { get; set; } = true;
 
+    /// <summary>
+    /// What is drawn for a character a run's font does not have:
+    /// <see cref="MissingCharacterMode.FontDefault"/> (the default - the font's own <c>.notdef</c>
+    /// glyph), <see cref="MissingCharacterMode.ShowTofu"/> (always a visible box) or
+    /// <see cref="MissingCharacterMode.Blank"/>. The layout (every advance and position) is the
+    /// same in every mode; the result reports the characters in
+    /// <see cref="TextLayoutResult.MissingCharacters"/> whatever the mode.
+    /// </summary>
+    public MissingCharacterMode MissingCharacters { get; set; } = MissingCharacterMode.FontDefault;
+
+    /// <summary>
+    /// Where each cluster's glyphs come from: <see cref="TextShapingMode.WholeParagraph"/> (the
+    /// default), which keeps the glyphs each run's shaping gave every cluster (contextual forms and
+    /// mark positions survive reveals, staggers, pieces and text along a path) and places
+    /// right-to-left runs right to left; or <see cref="TextShapingMode.PerCluster"/>, which
+    /// reproduces the text layout of earlier versions.
+    /// </summary>
+    public TextShapingMode Shaping { get; set; } = TextShapingMode.WholeParagraph;
+
     /// <summary>Creates a copy of these options.</summary>
     /// <returns>A new, independent options object with the same values.</returns>
     public TextLayoutOptions Clone() => (TextLayoutOptions)MemberwiseClone();
@@ -80,6 +99,8 @@ public sealed class TextLayoutOptions
         if (!Enum.IsDefined(Align)) { throw new ArgumentOutOfRangeException(nameof(Align)); }
         if (!Enum.IsDefined(VerticalAlign)) { throw new ArgumentOutOfRangeException(nameof(VerticalAlign)); }
         if (!Enum.IsDefined(Trimming)) { throw new ArgumentOutOfRangeException(nameof(Trimming)); }
+        if (!Enum.IsDefined(MissingCharacters)) { throw new ArgumentOutOfRangeException(nameof(MissingCharacters)); }
+        if (!Enum.IsDefined(Shaping)) { throw new ArgumentOutOfRangeException(nameof(Shaping)); }
         if (!(LineSpacing > 0f) || !Single.IsFinite(LineSpacing)) { throw new ArgumentOutOfRangeException(nameof(LineSpacing)); }
         if (!(LineHeight >= 0f) || !Single.IsFinite(LineHeight)) { throw new ArgumentOutOfRangeException(nameof(LineHeight)); }
     }

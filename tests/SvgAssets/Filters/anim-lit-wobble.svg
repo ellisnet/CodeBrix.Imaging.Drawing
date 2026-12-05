@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="240" height="160" viewBox="0 0 240 160">
+  <!-- An animated document whose filtered group holds moving content: a disc travels across under
+       a spot light (feDiffuseLighting of its blurred alpha) while a bar turns inside a turbulence
+       displacement. The filters stay put; what they are fed moves (SMIL animateTransform). -->
+  <defs>
+    <filter id="lamp" filterUnits="userSpaceOnUse" x="0" y="0" width="240" height="80">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="3" result="bump"/>
+      <feDiffuseLighting in="bump" surfaceScale="8" diffuseConstant="1.2" lighting-color="#fff3d6">
+        <feSpotLight x="120" y="-20" z="90" pointsAtX="120" pointsAtY="45" pointsAtZ="0"
+                     specularExponent="3" limitingConeAngle="40"/>
+      </feDiffuseLighting>
+    </filter>
+    <filter id="ripple" filterUnits="userSpaceOnUse" x="0" y="80" width="240" height="80">
+      <feTurbulence type="turbulence" baseFrequency="0.05" numOctaves="2" seed="3" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="12" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <rect width="240" height="160" fill="#1d2731"/>
+  <g filter="url(#lamp)">
+    <circle cx="0" cy="40" r="22" fill="#000">
+      <animateTransform attributeName="transform" type="translate" from="20 0" to="220 0" dur="4s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+  <g filter="url(#ripple)">
+    <rect x="20" y="88" width="200" height="64" fill="#2a9d8f"/>
+    <rect x="-60" y="-6" width="120" height="12" fill="#f4a261" transform="translate(120 120)">
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s"
+                        additive="sum" repeatCount="indefinite"/>
+    </rect>
+  </g>
+</svg>

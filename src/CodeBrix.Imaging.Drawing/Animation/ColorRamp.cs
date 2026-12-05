@@ -13,7 +13,10 @@ namespace CodeBrix.Imaging.Drawing.Animation;
 /// included, linear between the two stops around t, each channel rounded to the nearest
 /// level (halves away from zero). That is the same space the library's gradient fills
 /// interpolate in, so <c>new LinearGradientFill(a, b, ramp.GetStops())</c> paints the colors
-/// the ramp reports. No gamma or perceptual correction is applied.
+/// the ramp reports. No gamma or perceptual correction is applied - unless another
+/// <see cref="ColorInterpolation"/> is chosen (<see cref="WithInterpolation"/>): each segment is
+/// then mixed by <see cref="ColorMix.Mix"/> in that space (linear light, Oklab or Oklch), and a
+/// gradient given the ramp's stops and the same interpolation paints the same curve.
 /// </para>
 /// <para>
 /// Before the first stop the first color holds, after the last stop the last color holds;
@@ -25,6 +28,7 @@ public sealed class ColorRamp
 {
     private readonly ColorStop[] _stops;
     private readonly Rgba32[] _pixels;
+    private readonly ColorInterpolation _interpolation;
 
     /// <summary>The number of stops.</summary>
     public int StopCount => _stops.Length;
@@ -36,14 +40,38 @@ public sealed class ColorRamp
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="stops"/> is null.</exception>
     /// <exception cref="ArgumentException">Thrown when fewer than two stops are given or they are out of order.</exception>
     public ColorRamp(IReadOnlyList<ColorStop> stops)
+        : this(stops, ColorInterpolation.Srgb)
     {
+    }
+
+    /// <summary>
+    /// Creates a ramp through the given stops that mixes each segment in a chosen space.
+    /// </summary>
+    /// <param name="stops">At least two stops, in non-decreasing position order.</param>
+    /// <param name="interpolation">The space each segment is mixed in; <see cref="ColorInterpolation.Srgb"/> is the other constructors' rule.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="stops"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when fewer than two stops are given or they are out of order.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="interpolation"/> is not defined.</exception>
+    public ColorRamp(IReadOnlyList<ColorStop> stops, ColorInterpolation interpolation)
+    {
+        if (!Enum.IsDefined(interpolation)) { throw new ArgumentOutOfRangeException(nameof(interpolation)); }
         _stops = ColorStop.ValidateAndCopy(stops, nameof(stops));
+        _interpolation = interpolation;
         _pixels = new Rgba32[_stops.Length];
         for (int i = 0; i < _stops.Length; i++)
         {
             _pixels[i] = _stops[i].Color.ToPixel<Rgba32>();
         }
     }
+
+    /// <summary>The space each segment is mixed in; <see cref="ColorInterpolation.Srgb"/> unless chosen.</summary>
+    public ColorInterpolation Interpolation => _interpolation;
+
+    /// <summary>The same ramp mixing in another space.</summary>
+    /// <param name="interpolation">The space each segment is mixed in.</param>
+    /// <returns>A new ramp through the same stops.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="interpolation"/> is not defined.</exception>
+    public ColorRamp WithInterpolation(ColorInterpolation interpolation) => new ColorRamp(_stops, interpolation);
 
     /// <summary>
     /// Creates a ramp through the given colors, evenly spaced from position 0 to 1.
@@ -103,6 +131,7 @@ public sealed class ColorRamp
         double u = (t - start) / (end - start);
         Rgba32 a = _pixels[i];
         Rgba32 b = _pixels[i + 1];
+        if (_interpolation != ColorInterpolation.Srgb) { return ColorMix.MixPixel(a, b, (float)u, _interpolation); }
         return new Rgba32(Channel(a.R, b.R, u), Channel(a.G, b.G, u), Channel(a.B, b.B, u), Channel(a.A, b.A, u));
     }
 

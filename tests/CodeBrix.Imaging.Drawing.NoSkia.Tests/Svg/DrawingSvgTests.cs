@@ -1,12 +1,16 @@
 using System;
 using System.IO;
 using System.Text;
-using CodeBrix.Imaging.Drawing.NoSkia;
-using CodeBrix.Imaging.Drawing.NoSkia.Svg;
 using CodeBrix.Imaging.Drawing.TestSupport;
 using CodeBrix.SvgParse;
 using SilverAssertions;
 using Xunit;
+#if NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+using CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.Tests.Svg;
 
@@ -202,6 +206,27 @@ public class DrawingSvgTests
         //Assert
         bitmap.GetPixel(0, 0).Should().Be(DrawingColors.White);
         bitmap.GetPixel(10, 10).Should().Be(new DrawingColor(255, 0, 0, 255));
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(2f)]
+    public void A_filtered_element_under_a_translation_is_drawn_where_it_is(float scale)
+    {
+        //Arrange - the filter's SourceGraphic reaches the evaluator as a picture input, which
+        //  must be replayed under the layer's translation, not just its scale
+        using var svg = new DrawingSvg();
+        svg.FromSvg(@"<svg xmlns=""http://www.w3.org/2000/svg"" width=""100"" height=""100"" viewBox=""0 0 100 100"">
+  <defs><filter id=""g"" x=""-50%"" y=""-50%"" width=""200%"" height=""200%""><feGaussianBlur stdDeviation=""2""/></filter></defs>
+  <g transform=""translate(0 40)""><circle cx=""50"" cy=""30"" r=""15"" fill=""#ff0000"" filter=""url(#g)""/></g>
+</svg>").Should().BeTrue();
+
+        //Act
+        using DrawingBitmap bitmap = svg.RasterizeToBitmap(scale);
+
+        //Assert
+        bitmap.GetPixel((int)(50 * scale), (int)(70 * scale)).Alpha.Should().Be(255);
+        bitmap.GetPixel((int)(50 * scale), (int)(30 * scale)).Alpha.Should().Be(0);
     }
 
     [Fact]

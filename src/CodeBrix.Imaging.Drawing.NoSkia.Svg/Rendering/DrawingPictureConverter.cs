@@ -97,6 +97,10 @@ internal sealed class DrawingPictureConverter
         }
     }
 
+    // The number of pictures the identity cache holds (a converter of animation frames is
+    //   replaced when it grows: each frame's recompiled nodes are new pictures)
+    public int CachedCount => _converted.Count;
+
     // <summary>
     // Converts a picture WITHOUT remembering it - for pictures recorded afresh on every change
     // (a scene re-recorded with per-part overrides), which would otherwise pile up in the

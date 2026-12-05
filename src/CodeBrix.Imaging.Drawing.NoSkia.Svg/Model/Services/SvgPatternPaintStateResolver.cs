@@ -155,15 +155,20 @@ internal static class SvgPatternPaintStateResolver
         return true;
     }
 
+    // The pattern and the patterns it inherits from through xlink:href, in order, ending before the
+    // first repeat (a reference cycle ends the chain there).
+    //was previously: do { add; next } while (next is { } && next != svgPatternServer), which only
+    // stopped when the chain came back to its first pattern - A -> B -> C -> B never ended.
     private static List<SvgPatternServer> GetLinkedPatternServers(SvgPatternServer svgPatternServer, SvgVisualElement svgVisualElement)
     {
         var svgPatternServers = new List<SvgPatternServer>();
-        var currentPatternServer = svgPatternServer;
-        do
+        var visited = new HashSet<SvgPatternServer>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        for (var currentPatternServer = svgPatternServer;
+             currentPatternServer is { } && visited.Add(currentPatternServer);
+             currentPatternServer = SvgDeferredPaintServer.TryGet<SvgPatternServer>(currentPatternServer.InheritGradient, svgVisualElement))
         {
             svgPatternServers.Add(currentPatternServer);
-            currentPatternServer = SvgDeferredPaintServer.TryGet<SvgPatternServer>(currentPatternServer.InheritGradient, svgVisualElement);
-        } while (currentPatternServer is { } && currentPatternServer != svgPatternServer);
+        }
 
         return svgPatternServers;
     }

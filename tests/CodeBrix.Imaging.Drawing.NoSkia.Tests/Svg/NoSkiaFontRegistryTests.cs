@@ -1,4 +1,7 @@
+using System;
 using System.IO;
+using System.Reflection;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
 using CodeBrix.Imaging.Drawing.TestSupport;
 using SilverAssertions;
@@ -7,154 +10,57 @@ using Xunit;
 namespace CodeBrix.Imaging.Drawing.Tests.Svg;
 
 /// <summary>
-/// Covers the registry's second job. Its first is supplying typefaces for rendering; its
-/// second is handing the font file itself back, so a consumer that re-emits a picture into a
-/// container with its own font support - a PDF writer embedding the face behind a text run -
-/// can embed the very bytes the outlines were measured from. Resolution follows exactly the
-/// rules rendering follows, fallback included, or the embedded face would not be the face
-/// that was drawn.
+/// The NoSkia package's obsolete earlier name of <see cref="SvgFontRegistry"/>: code written
+/// against it must keep compiling (with an obsolete warning) and behave exactly as before. This
+/// is the one place the repository uses the old name, on purpose.
 /// </summary>
 public class NoSkiaFontRegistryTests
 {
-    private const string TestFontFamily = "Open Sans";
+    private const string Svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""320"" height=""120"">
+  <text x=""10"" y=""80"" font-family=""Body"" font-size=""48"">Old name</text>
+</svg>";
 
-    private static byte[] TestFontBytes => File.ReadAllBytes(SvgTestAssets.TestFontPath);
-
+#pragma warning disable CS0618 //Deliberately the obsolete name: it must still compile and work
     [Fact]
-    public void A_font_registered_from_a_file_hands_that_file_back()
+    public void The_obsolete_name_still_compiles_registers_fonts_and_reaches_the_documents_registry()
     {
         //Arrange
-        var registry = new NoSkiaFontRegistry();
-        registry.RegisterFont(SvgTestAssets.TestFontPath).Should().Be(TestFontFamily);
+        var standalone = new NoSkiaFontRegistry();
+        using var oldStyle = new DrawingSvg();
+        using var newStyle = new DrawingSvg();
 
         //Act
-        bool found = registry.TryGetFontData(TestFontFamily, out byte[] data, out string resolvedFamilyName);
+        string name = standalone.RegisterFont(SvgTestAssets.TestFontPath);
+        SvgFontRegistry asNewName = standalone;
+        NoSkiaFontRegistry documentFonts = oldStyle.Fonts;
+        documentFonts.RegisterFont(File.ReadAllBytes(SvgTestAssets.TestFontPath), "Body");
+        oldStyle.FromSvg(Svg);
+        newStyle.Fonts.RegisterFont(File.ReadAllBytes(SvgTestAssets.TestFontPath), "Body");
+        newStyle.FromSvg(Svg);
 
-        //Assert
-        found.Should().BeTrue();
-        data.Should().Equal(TestFontBytes);
-        resolvedFamilyName.Should().Be(TestFontFamily);
+        //Assert - one registry under two names; the document draws exactly as with the new name
+        name.Should().Be("Open Sans");
+        standalone.Count.Should().Be(1);
+        asNewName.GetRegisteredFamilyNames().Should().Equal(standalone.GetRegisteredFamilyNames());
+        oldStyle.Fonts.GetRegisteredFamilyNames().Should().Equal("Body");
+        documentFonts.Equals(oldStyle.Fonts).Should().BeTrue();
+        documentFonts.TryGetFontData("Body", out byte[] data, out _).Should().BeTrue();
+        data.Should().Equal(File.ReadAllBytes(SvgTestAssets.TestFontPath));
+        oldStyle.RasterizeToPng().Should().Equal(newStyle.RasterizeToPng());
+        ((NoSkiaFontRegistry)(SvgFontRegistry)null).Should().BeNull();
     }
+#pragma warning restore CS0618
 
     [Fact]
-    public void A_font_registered_from_bytes_or_a_stream_hands_the_same_bytes_back()
+    public void The_obsolete_name_is_marked_as_a_warning_pointing_at_the_new_one()
     {
-        //Arrange
-        byte[] expected = TestFontBytes;
-        var fromBytes = new NoSkiaFontRegistry();
-        var fromStream = new NoSkiaFontRegistry();
-        fromBytes.RegisterFont(expected);
-        using (FileStream stream = File.OpenRead(SvgTestAssets.TestFontPath))
-        {
-            fromStream.RegisterFont(stream);
-        }
-
         //Act
-        fromBytes.TryGetFontData(TestFontFamily, out byte[] bytesData, out _).Should().BeTrue();
-        fromStream.TryGetFontData(TestFontFamily, out byte[] streamData, out _).Should().BeTrue();
+        ObsoleteAttribute obsolete = Type.GetType("CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering.NoSkiaFontRegistry, CodeBrix.Imaging.Drawing.NoSkia.Svg")
+            .GetCustomAttribute<ObsoleteAttribute>();
 
         //Assert
-        bytesData.Should().Equal(expected);
-        streamData.Should().Equal(expected);
-    }
-
-    [Fact]
-    public void An_unregistered_family_resolves_to_the_fallback_rendering_would_use()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-        registry.RegisterFont(SvgTestAssets.TestFontPath);
-
-        //Act - rendering falls back to the first registered font, and so does this
-        bool found = registry.TryGetFontData("Nothing Like This", out byte[] data, out string resolvedFamilyName);
-
-        //Assert
-        found.Should().BeTrue();
-        data.Should().Equal(TestFontBytes);
-        resolvedFamilyName.Should().Be(TestFontFamily);
-    }
-
-    [Fact]
-    public void A_css_family_list_resolves_candidate_by_candidate()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-        registry.RegisterFont(SvgTestAssets.TestFontPath);
-
-        //Act
-        bool found = registry.TryGetFontData(
-            "Nonexistent, 'Open Sans', sans-serif", out byte[] data, out string resolvedFamilyName);
-
-        //Assert
-        found.Should().BeTrue();
-        data.Should().Equal(TestFontBytes);
-        resolvedFamilyName.Should().Be(TestFontFamily);
-    }
-
-    [Fact]
-    public void An_override_name_resolves_to_the_font_it_was_registered_for()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-        registry.RegisterFont(SvgTestAssets.TestFontPath, "Document Body").Should().Be("Document Body");
-
-        //Act
-        bool found = registry.TryGetFontData("Document Body", out byte[] data, out string resolvedFamilyName);
-
-        //Assert - the override is how the document asks for it; the embedded name is what
-        //  the outlines were measured under, which is what a text command records
-        found.Should().BeTrue();
-        data.Should().Equal(TestFontBytes);
-        resolvedFamilyName.Should().Be(TestFontFamily);
-    }
-
-    [Fact]
-    public void An_empty_registry_resolves_nothing()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-
-        //Act
-        bool found = registry.TryGetFontData(TestFontFamily, out byte[] data, out string resolvedFamilyName);
-
-        //Assert
-        found.Should().BeFalse();
-        data.Should().BeNull();
-        resolvedFamilyName.Should().BeNull();
-    }
-
-    [Fact]
-    public void The_bytes_handed_out_are_a_copy()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-        registry.RegisterFont(SvgTestAssets.TestFontPath);
-
-        //Act - a caller that writes into what it was given must not corrupt the registry
-        registry.TryGetFontData(TestFontFamily, out byte[] first, out _).Should().BeTrue();
-        first[0] = 0xFF;
-        registry.TryGetFontData(TestFontFamily, out byte[] second, out _).Should().BeTrue();
-
-        //Assert
-        second.Should().Equal(TestFontBytes);
-    }
-
-    [Fact]
-    public void A_registered_font_is_still_matchable_and_countable()
-    {
-        //Arrange
-        var registry = new NoSkiaFontRegistry();
-
-        //Act
-        registry.RegisterFont(SvgTestAssets.TestFontPath, "Body");
-
-        //Assert - registering through the retained buffer changed none of the old behavior
-        registry.Count.Should().Be(1);
-        registry.GetRegisteredFamilyNames().Should().Equal(new[] { "Body" });
-        registry.TryFindFamily("Body", out CodeBrix.Imaging.Fonts.FontFamily byOverride).Should().BeTrue();
-        byOverride.Name.Should().Be(TestFontFamily);
-        registry.TryFindFamily(TestFontFamily, out CodeBrix.Imaging.Fonts.FontFamily byEmbedded).Should().BeTrue();
-        byEmbedded.Name.Should().Be(TestFontFamily);
-        registry.TryFindFamily("Nothing Like This", out _).Should().BeFalse();
+        obsolete.Should().NotBeNull();
+        obsolete.Message.Should().Be("Use SvgFontRegistry.");
+        obsolete.IsError.Should().BeFalse();
     }
 }

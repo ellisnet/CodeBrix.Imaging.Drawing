@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CodeBrix.Imaging.Drawing.Effects;
@@ -9,6 +10,7 @@ using CodeBrix.Imaging.Drawing.Painting;
 using CodeBrix.Imaging.Drawing.Planes;
 using CodeBrix.Imaging.Drawing.SafeAreas;
 using CodeBrix.Imaging.Drawing.Shapes;
+using CodeBrix.Imaging.Drawing.Water;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
 #else
@@ -69,7 +71,11 @@ public sealed class DrawingRenderer : IDisposable
         public int ElementCount;
         public int ContentVersion;
         public float Opacity;
+        public SessionBlendMode BlendMode;
         public bool Visible;
+        //A slide's or push's whole-pixel shift of the layer (0 without one)
+        public float ShiftX;
+        public float ShiftY;
     }
 
     private readonly object _renderLocker = new object();
@@ -96,6 +102,7 @@ public sealed class DrawingRenderer : IDisposable
     private float _sceneOpacity = 1f;
     private float _opacity = 1f;
     private double _time;
+    private LayerTransitionState _layerTransition;
 
     //How many times a layer cache has been cleared and redrawn from scratch (a test hook that
     //  shows which changes stay incremental)
@@ -231,7 +238,7 @@ public sealed class DrawingRenderer : IDisposable
     }
 
     /// <summary>
-    /// A safe-area mask drawn over the live <see cref="Render"/> output (after everything
+    /// A safe-area mask drawn over the live <see cref="Render(SKCanvas, SKImageInfo, IReadOnlyList{DrawingLayer}, Stroke, SKColor?, bool)"/> output (after everything
     /// else, over the whole canvas); or <c>null</c> (the default) for none. It never
     /// affects <see cref="RenderToImage(Size, IReadOnlyList{DrawingLayer}, bool)"/> or
     /// <see cref="RenderToPixels(Span{byte}, Size, IReadOnlyList{DrawingLayer}, bool)"/>;
@@ -241,7 +248,7 @@ public sealed class DrawingRenderer : IDisposable
 
     /// <summary>
     /// A debugging read-out (timecode, frame number, active cues) drawn over the live
-    /// <see cref="Render"/> output, on top of everything; or <c>null</c> (the default) for
+    /// <see cref="Render(SKCanvas, SKImageInfo, IReadOnlyList{DrawingLayer}, Stroke, SKColor?, bool)"/> output, on top of everything; or <c>null</c> (the default) for
     /// none. It never affects an export; the export overloads that take a
     /// <see cref="Rendering.DebugOverlay"/> argument include one explicitly.
     /// </summary>
@@ -272,8 +279,101 @@ public sealed class DrawingRenderer : IDisposable
     public DrawingCamera Camera { get; set; }
 
     /// <summary>
+    /// Runs a transition between two layers: the INCOMING layer over the OUTGOING one at
+    /// <paramref name="fraction"/> (0 = only the outgoing layer as it is, 1 = only the incoming one;
+    /// clamped to 0..1). The planes' formulas and parameters (<see cref="DrawingTransition"/>), with
+    /// sizes in calibrated units of the drawing: a dissolve weighs the incoming layer by the
+    /// fraction; a wipe of any shape by its edge (softness, and an iris centre, in calibrated units);
+    /// a fade through a colour shows the colour over the outgoing layer up to 0.5 and fades from it
+    /// to the incoming layer after it - those three are a pass over the incoming layer's finished
+    /// bitmap, after its mask, effects and frame operations. Slides and pushes move the layers by
+    /// whole output pixels, <c>floor(fraction x extent + 0.5)</c> of the drawing's rectangle, clipped
+    /// to it (a slide moves the incoming layer in over the outgoing one, a push moves both). Exact
+    /// for OPAQUE layers; a translucent incoming layer is composited over the outgoing one rather
+    /// than mixed with it. Layers are named by <see cref="DrawingLayer.Name"/>; a name no layer has
+    /// simply matches nothing. Applies to the live render and every export.
+    /// </summary>
+    /// <param name="outgoingLayer">The name of the layer being left.</param>
+    /// <param name="incomingLayer">The name of the layer arriving.</param>
+    /// <param name="transition">The transition.</param>
+    /// <param name="fraction">How far it has gone, 0..1 (clamped).</param>
+    /// <exception cref="ArgumentNullException">Thrown when a name or the transition is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="fraction"/> is NaN.</exception>
+    public void SetLayerTransition(string outgoingLayer, string incomingLayer, DrawingTransition transition, float fraction)
+    {
+        CheckTransitionArguments(outgoingLayer, incomingLayer, transition);
+        if (Single.IsNaN(fraction)) { throw new ArgumentOutOfRangeException(nameof(fraction)); }
+        SetLayerTransitionState(new LayerTransitionState(outgoingLayer, incomingLayer, transition, fraction, null));
+    }
+
+    /// <summary>
+    /// Runs a transition between two layers whose fraction is a function of the render
+    /// <see cref="Time"/> (evaluated at every render and export; clamped to 0..1, NaN counting as
+    /// 0) - see <see cref="SetLayerTransition(string, string, DrawingTransition, float)"/>.
+    /// </summary>
+    /// <param name="outgoingLayer">The name of the layer being left.</param>
+    /// <param name="incomingLayer">The name of the layer arriving.</param>
+    /// <param name="transition">The transition.</param>
+    /// <param name="fractionAt">The fraction at a time, seconds.</param>
+    /// <exception cref="ArgumentNullException">Thrown when a name, the transition or the function is null.</exception>
+    public void SetLayerTransition(string outgoingLayer, string incomingLayer, DrawingTransition transition, Func<double, float> fractionAt)
+    {
+        CheckTransitionArguments(outgoingLayer, incomingLayer, transition);
+        if (fractionAt == null) { throw new ArgumentNullException(nameof(fractionAt)); }
+        SetLayerTransitionState(new LayerTransitionState(outgoingLayer, incomingLayer, transition, 0f, fractionAt));
+    }
+
+    /// <summary>Ends the transition between layers: both layers are drawn as they are again.</summary>
+    public void ClearLayerTransition() => SetLayerTransitionState(null);
+
+    /// <summary>True while a transition between layers is set.</summary>
+    public bool HasLayerTransition => _layerTransition != null;
+
+    private static void CheckTransitionArguments(string outgoingLayer, string incomingLayer, DrawingTransition transition)
+    {
+        if (outgoingLayer == null) { throw new ArgumentNullException(nameof(outgoingLayer)); }
+        if (incomingLayer == null) { throw new ArgumentNullException(nameof(incomingLayer)); }
+        if (transition == null) { throw new ArgumentNullException(nameof(transition)); }
+    }
+
+    //The order the layers are composited in: the given order, except that a layer transition
+    //  whose INCOMING layer lies below its OUTGOING one composites the incoming layer right after
+    //  the outgoing one - "the incoming layer over the outgoing one" whatever their places in the
+    //  list (the same list object when there is nothing to move)
+    private IReadOnlyList<DrawingLayer> CompositeOrder(IReadOnlyList<DrawingLayer> layers)
+    {
+        LayerTransitionState transition = _layerTransition;
+        if (transition == null) { return layers; }
+        int outgoing = -1, incoming = -1;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            string name = layers[i].Name;
+            if (outgoing < 0 && String.Equals(name, transition.Outgoing, StringComparison.Ordinal)) { outgoing = i; }
+            if (incoming < 0 && String.Equals(name, transition.Incoming, StringComparison.Ordinal)) { incoming = i; }
+        }
+        if (outgoing < 0 || incoming < 0 || incoming >= outgoing) { return layers; }
+        var ordered = new List<DrawingLayer>(layers.Count);
+        for (int i = 0; i < layers.Count; i++)
+        {
+            if (i == incoming) { continue; }
+            ordered.Add(layers[i]);
+            if (i == outgoing) { ordered.Add(layers[incoming]); }
+        }
+        return ordered;
+    }
+
+    private void SetLayerTransitionState(LayerTransitionState state)
+    {
+        lock (_renderLocker)
+        {
+            _layerTransition = state;
+            _sceneDirty = true;
+        }
+    }
+
+    /// <summary>
     /// The drawing rectangle, in canvas pixel coordinates, computed by the most recent
-    /// <see cref="Render"/> call; an empty rectangle before the first render.
+    /// <see cref="Render(SKCanvas, SKImageInfo, IReadOnlyList{DrawingLayer}, Stroke, SKColor?, bool)"/> call; an empty rectangle before the first render.
     /// </summary>
     public RectangleF LastDrawingRect => GraphicsInterop.ToImaging(_lastDrawingRect);
 
@@ -288,7 +388,7 @@ public sealed class DrawingRenderer : IDisposable
 #endif
 
     /// <summary>
-    /// The canvas pixel size seen by the most recent <see cref="Render"/> call;
+    /// The canvas pixel size seen by the most recent <see cref="Render(SKCanvas, SKImageInfo, IReadOnlyList{DrawingLayer}, Stroke, SKColor?, bool)"/> call;
     /// an empty size before the first render.
     /// </summary>
     public Size LastCanvasSize => GraphicsInterop.ToImaging(_lastCanvasSize);
@@ -370,6 +470,31 @@ public sealed class DrawingRenderer : IDisposable
         Stroke activeStroke = null,
         SKColor? activeStrokeColor = null,
         bool clearCanvas = true)
+        => RenderCore(canvas, info, layers, activeStroke, activeStrokeColor, clearCanvas, null);
+
+    /// <summary>
+    /// Renders the given layers (plus an optional in-progress stroke) onto a canvas with
+    /// <see cref="SessionRenderOptions"/>: the whole picture - background, layers and the
+    /// in-progress stroke - is put down as one group in the options' blend mode at their opacity,
+    /// over whatever the canvas holds (pass <paramref name="clearCanvas"/> <c>false</c> to keep
+    /// it). The overlays are drawn afterwards, never blended or faded. With <c>null</c> options,
+    /// or the defaults, this is exactly <see cref="Render(SKCanvas, SKImageInfo, IReadOnlyList{DrawingLayer}, Stroke, SKColor?, bool)"/>.
+    /// </summary>
+    /// <param name="canvas">The canvas to draw onto.</param>
+    /// <param name="info">The image info describing the canvas surface, including its pixel size.</param>
+    /// <param name="layers">The layers to render, bottom-most first.</param>
+    /// <param name="activeStroke">The in-progress stroke to draw on top of the layers; or <c>null</c>.</param>
+    /// <param name="activeStrokeColor">The color for <paramref name="activeStroke"/>; or <c>null</c>.</param>
+    /// <param name="clearCanvas">When <c>true</c>, the canvas is cleared to <see cref="SurfaceClearColor"/> first.</param>
+    /// <param name="options">How the picture is put onto the canvas; or <c>null</c> for the defaults.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="canvas"/> or <paramref name="layers"/> is null.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the renderer has been disposed.</exception>
+    public void Render(SKCanvas canvas, SKImageInfo info, IReadOnlyList<DrawingLayer> layers, Stroke activeStroke,
+        SKColor? activeStrokeColor, bool clearCanvas, SessionRenderOptions options)
+        => RenderCore(canvas, info, layers, activeStroke, activeStrokeColor, clearCanvas, options);
+
+    private void RenderCore(SKCanvas canvas, SKImageInfo info, IReadOnlyList<DrawingLayer> layers, Stroke activeStroke,
+        SKColor? activeStrokeColor, bool clearCanvas, SessionRenderOptions options)
     {
         if (canvas == null) { throw new ArgumentNullException(nameof(canvas)); }
         if (layers == null) { throw new ArgumentNullException(nameof(layers)); }
@@ -407,7 +532,7 @@ public sealed class DrawingRenderer : IDisposable
             foreach (DrawingLayer layer in layers)
             {
                 //A hidden layer costs nothing: its cache is neither updated nor composited
-                if (!layer.IsVisible) { continue; }
+                if (!layer.IsVisibleAt(_time)) { continue; }
                 UpdateLayerCache(layer, cacheSize, cacheRect);
             }
 
@@ -418,19 +543,192 @@ public sealed class DrawingRenderer : IDisposable
                 RebuildSceneCache(canvasSize, drawingRect, cacheSize, layers);
             }
 
-            canvas.DrawBitmap(_sceneCache,
-                SKRect.Create(0, 0, _sceneCache.Width, _sceneCache.Height), SKSamplingOptions.Default);
+            //A render-time look draws every layer afresh into a scene of its own (the caches keep
+            //  the authored drawing)
+            SKBitmap lookScene = options != null && options.HasLook
+                ? RenderLookScene(canvasSize, drawingRect, cacheSize, cacheRect, layers, options)
+                : null;
+            SKBitmap scene = lookScene ?? _sceneCache;
+            //The whole picture seen through water: one post-process pass over the scene
+            SKBitmap wateredScene = options?.RefractionValue != null ? RenderSessionWater(scene, drawingRect, cacheSize, options.RefractionValue) : null;
+            scene = wateredScene ?? scene;
 
-            if (activeStroke != null && activeStroke.PointCount > 0 && activeStrokeColor.HasValue)
+            bool hasActiveStroke = activeStroke != null && activeStroke.PointCount > 0 && activeStrokeColor.HasValue;
+            byte pictureAlpha = options == null ? (byte)255 : ScaleAlpha(255, options.Opacity);
+            bool grouped = options != null && (options.BlendMode != SessionBlendMode.Normal || pictureAlpha < 255);
+            if (!grouped)
             {
-                DrawStroke(canvas, activeStroke, drawingRect,
-                    activeStrokeColor.Value.WithAlpha(ScaleAlpha(ActiveStrokeOpacity, _opacity)));
+                canvas.DrawBitmap(scene,
+                    SKRect.Create(0, 0, scene.Width, scene.Height), SKSamplingOptions.Default);
+
+                if (hasActiveStroke)
+                {
+                    DrawStroke(canvas, activeStroke, drawingRect,
+                        activeStrokeColor.Value.WithAlpha(ScaleAlpha(ActiveStrokeOpacity, _opacity)));
+                }
             }
+            else if (pictureAlpha > 0)
+            {
+                //The whole picture as one group in the options' mode at their opacity: the scene
+                //  bitmap alone is put down with that paint; with an in-progress stroke the two
+                //  go through one layer
+                using SKPaint picturePaint = BlendModes.CreateCompositePaint(pictureAlpha, options.BlendMode);
+                if (!hasActiveStroke)
+                {
+                    canvas.DrawBitmap(scene,
+                        SKRect.Create(0, 0, scene.Width, scene.Height), SKSamplingOptions.Default, picturePaint);
+                }
+                else
+                {
+                    canvas.SaveLayer(picturePaint);
+                    canvas.DrawBitmap(scene,
+                        SKRect.Create(0, 0, scene.Width, scene.Height), SKSamplingOptions.Default);
+                    DrawStroke(canvas, activeStroke, drawingRect,
+                        activeStrokeColor.Value.WithAlpha(ScaleAlpha(ActiveStrokeOpacity, _opacity)));
+                    canvas.Restore();
+                }
+            }
+
+            lookScene?.Dispose();
+            wateredScene?.Dispose();
 
             SafeAreaOverlay?.Draw(canvas, new SizeF(canvasSize.Width, canvasSize.Height), _time);
             DebugOverlay?.Draw(canvas, new SizeF(canvasSize.Width, canvasSize.Height), _time);
         }
     }
+
+    //The live scene drawn under a render-time look: the background as the scene cache has it, then
+    //  every visible layer drawn afresh (DrawLayerBitmap at the cache's size) with the look for that
+    //  layer (none for the options' authored layers) and composited as the scene cache composites
+    private SKBitmap RenderLookScene(SKSizeI canvasSize, SKRect drawingRect, SKSizeI cacheSize, SKRect cacheRect,
+        IReadOnlyList<DrawingLayer> layers, SessionRenderOptions options)
+    {
+        var scene = new SKBitmap(canvasSize.Width, canvasSize.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var cacheDest = SKRect.Create(
+            (float)Math.Round(drawingRect.Left, MidpointRounding.AwayFromZero),
+            (float)Math.Round(drawingRect.Top, MidpointRounding.AwayFromZero),
+            cacheSize.Width, cacheSize.Height);
+        using var sceneCanvas = new SKCanvas(scene);
+        sceneCanvas.Clear(_surfaceClearColor);
+        if (_backgroundFillColor.Alpha > 0)
+        {
+            using var fillPaint = new SKPaint { Style = SKPaintStyle.Fill, Color = _backgroundFillColor };
+            sceneCanvas.DrawRect(cacheDest, fillPaint);
+        }
+        if (_scaledBackground != null)
+        {
+            sceneCanvas.DrawBitmap(_scaledBackground, cacheDest, SKSamplingOptions.Default);
+        }
+
+        byte groupAlpha = ScaleAlpha(255, _opacity);
+        if (groupAlpha == 0) { return scene; }
+        bool fading = groupAlpha < 255;
+        if (fading)
+        {
+            using var groupPaint = new SKPaint { Color = SKColors.White.WithAlpha(groupAlpha) };
+            sceneCanvas.SaveLayer(groupPaint);
+        }
+        foreach (DrawingLayer layer in CompositeOrder(layers))
+        {
+            if (!layer.IsVisibleAt(_time)) { continue; }
+            byte layerAlpha = ScaleAlpha(LayerOpacity, layer.Opacity);
+            if (layerAlpha == 0) { continue; }
+            DrawingElement[] elements = layer.GetElements();
+            if (elements.Length < 1) { continue; }
+            bool hasView = TryGetLayerView(layer, out _);
+            using SKBitmap bitmap = DrawLayerBitmap(layer, elements, cacheSize, cacheRect, hasView, SceneLook.ForLayer(options, layer.Name));
+            using SKPaint compositePaint = CreateLayerCompositePaint(layer, layerAlpha);
+            DrawLayerComposite(sceneCanvas, layer, bitmap, cacheDest, drawingRect, compositePaint);
+        }
+        if (fading) { sceneCanvas.Restore(); }
+        return scene;
+    }
+
+    //A live scene seen through a session refraction (calibrated units under the camera at parallax 1):
+    //  the scene's pixels through the layer post-process's water step; null when there is nothing
+    //  to draw (a map that cannot be inverted)
+    private SKBitmap RenderSessionWater(SKBitmap scene, SKRect drawingRect, SKSizeI cacheSize, WaterRefraction refraction)
+    {
+        float scale = drawingRect.Width / _calibrationSize.Width;
+        float left = (float)Math.Round(drawingRect.Left, MidpointRounding.AwayFromZero);
+        float top = (float)Math.Round(drawingRect.Top, MidpointRounding.AwayFromZero);
+        Matrix3x2 camera = Camera == null ? Matrix3x2.Identity : Camera.GetMatrix(GraphicsInterop.ToImaging(_calibrationSize), 1f);
+        Matrix3x2 drawing = camera * Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(left, top);
+        LayerSurfacePass surface = LayerSurfacePass.Create(null, refraction, null, drawing, drawing, _time);
+        ReportSkippedDrops(surface);
+        if (surface == null) { return null; }
+        var frame = new LayerFrame(null, null, 0f, left, top, cacheSize.Width, cacheSize.Height, scale, WorkingColorSpaces.Default, surface);
+        return EffectProcessor.ApplyToLayer(scene, null, drawing, Matrix3x2.Identity, frame);
+    }
+
+    //Puts a finished layer bitmap down at its destination - moved by a slide's or push's
+    //  whole-pixel shift (clipped to the destination) while one is running
+    private void DrawLayerComposite(SKCanvas canvas, DrawingLayer layer, SKBitmap bitmap, SKRect destination, SKRect frame, SKPaint paint)
+    {
+        if (!TryGetLayerShift(layer, frame, out float dx, out float dy))
+        {
+            canvas.DrawBitmap(bitmap, destination, SKSamplingOptions.Default, paint);
+            return;
+        }
+        canvas.Save();
+        canvas.ClipRect(destination);
+        canvas.DrawBitmap(bitmap, SKRect.Create(destination.Left + dx, destination.Top + dy, destination.Width, destination.Height),
+            SKSamplingOptions.Default, paint);
+        canvas.Restore();
+    }
+
+    //A slide's or push's shift of the layer, output pixels, for a drawing rectangle; false (no
+    //  shift) without one
+    private bool TryGetLayerShift(DrawingLayer layer, SKRect frame, out float dx, out float dy)
+    {
+        dx = 0f;
+        dy = 0f;
+        LayerTransitionState transition = _layerTransition;
+        return transition != null && transition.TryGetShift(layer.Name, frame.Width, frame.Height, _time, out dx, out dy);
+    }
+
+    //The frame step of a layer's post-process (its frame operations and, as the incoming layer of
+    //  a dissolve, wipe or fade, its transition pass) for a bitmap whose drawing rectangle is
+    //  `drawingRect`; null when it has neither
+    //  (`look`: the render-time look the layer is drawn under - the line and flat looks and effects
+    //  off draw no surface finish; the water stays)
+    private LayerFrame CreateLayerFrame(DrawingLayer layer, SKRect drawingRect, SceneLook look = null)
+    {
+        DrawingFrameOperations operations = layer.HasFrameOperations ? layer.FrameOperations : null;
+        LayerTransitionState transition = _layerTransition;
+        bool pass = transition != null && transition.IsPassFor(layer.Name);
+        float scale = drawingRect.Width / _calibrationSize.Width;
+        LayerSurfacePass surface = null;
+        SurfaceFinish finish = look != null && (look.ChangesPaint || !look.Effects) ? null : layer.SurfaceFinishValue;
+        if (finish != null || layer.RefractionValue != null || layer.ReflectionValue != null)
+        {
+            Matrix3x2 drawing = GetCameraMatrix(layer) * Matrix3x2.CreateScale(scale)
+                * Matrix3x2.CreateTranslation(drawingRect.Left, drawingRect.Top);
+            surface = LayerSurfacePass.Create(finish, layer.RefractionValue, layer.ReflectionValue, layer.Transform.ToMatrix() * drawing,
+                drawing, _time);
+            ReportSkippedDrops(surface);
+        }
+        if (operations == null && !pass && surface == null) { return null; }
+        return new LayerFrame(operations, pass ? transition.Transition : null, pass ? transition.FractionAt(_time) : 0f,
+            drawingRect.Left, drawingRect.Top, drawingRect.Width, drawingRect.Height, scale, WorkingColorSpaces.Default, surface);
+    }
+
+    //Reports, once per message, a ripple field with more live drops than the cap at the render's time
+    private void ReportSkippedDrops(LayerSurfacePass surface)
+    {
+        int skipped = surface?.SkippedDrops ?? 0;
+        if (skipped <= 0 || ReportSink == null) { return; }
+        ReportSink(new SessionReport(SessionReportKind.Water,
+            $"A ripple field has more than {RippleField.MaxLiveDrops} live drops at {_time.ToString("0.00", CultureInfo.InvariantCulture)} s ({skipped} left out): the weakest at that time are not drawn (RippleField.MaxLiveDrops)."));
+    }
+
+    //Where the renderer's reports go (the session's report list); null: nowhere
+    internal Action<SessionReport> ReportSink { get; set; }
+
+    //True when the layer's bitmap is post-processed: masked, with effects or frame operations, or
+    //  the incoming layer of a transition pass
+    private bool NeedsPostProcessing(DrawingLayer layer)
+        => layer.HasPostProcessing || (_layerTransition != null && _layerTransition.IsPassFor(layer.Name));
 
     /// <summary>
     /// Renders the layers to a new image of the given size - for saving a finished drawing
@@ -629,20 +927,29 @@ public sealed class DrawingRenderer : IDisposable
                     canvas.SaveLayer(groupPaint);
                 }
 
-                foreach (DrawingLayer layer in layers)
+                foreach (DrawingLayer layer in CompositeOrder(layers))
                 {
-                    if (!layer.IsVisible) { continue; }
+                    if (!layer.IsVisibleAt(_time)) { continue; }
                     byte layerAlpha = ScaleAlpha(LayerOpacity, layer.Opacity);
                     if (layerAlpha == 0) { continue; }
                     using SKBitmap layerBitmap = RenderLayerBitmap(layer, outputSize, drawingRect);
                     if (layerBitmap != null)
                     {
-                        using var compositePaint = new SKPaint
+                        using SKPaint compositePaint = CreateLayerCompositePaint(layer, layerAlpha);
+                        if (TryGetLayerShift(layer, drawingRect, out float dx, out float dy))
                         {
-                            Color = SKColors.White.WithAlpha(layerAlpha),
-                        };
-                        canvas.DrawBitmap(layerBitmap, new SKRect(0, 0, outputSize.Width, outputSize.Height),
-                            SKSamplingOptions.Default, compositePaint);
+                            //A slide or push: the layer moved by whole pixels, clipped to the drawing
+                            canvas.Save();
+                            canvas.ClipRect(drawingRect);
+                            canvas.DrawBitmap(layerBitmap, SKRect.Create(dx, dy, outputSize.Width, outputSize.Height),
+                                SKSamplingOptions.Default, compositePaint);
+                            canvas.Restore();
+                        }
+                        else
+                        {
+                            canvas.DrawBitmap(layerBitmap, new SKRect(0, 0, outputSize.Width, outputSize.Height),
+                                SKSamplingOptions.Default, compositePaint);
+                        }
                     }
                 }
 
@@ -660,6 +967,13 @@ public sealed class DrawingRenderer : IDisposable
     //  default (unfaded) path composites with exactly the values it always has
     internal static byte ScaleAlpha(byte alpha, float factor)
         => factor >= 1f ? alpha : (byte)Math.Round(alpha * factor, MidpointRounding.AwayFromZero);
+
+    //The paint a finished layer bitmap is composited with: its alpha, and its blend mode when it
+    //  has one (a Normal layer gets exactly the paint it always had)
+    private static SKPaint CreateLayerCompositePaint(DrawingLayer layer, byte layerAlpha)
+        => layer.BlendMode == SessionBlendMode.Normal
+            ? new SKPaint { Color = SKColors.White.WithAlpha(layerAlpha) }
+            : BlendModes.CreateCompositePaint(layerAlpha, layer.BlendMode);
 
     /// <summary>
     /// Renders the layers - exactly as <see cref="RenderToPixels(Span{byte}, Size, IReadOnlyList{DrawingLayer}, bool)"/>
@@ -826,7 +1140,7 @@ public sealed class DrawingRenderer : IDisposable
                 var areas = new List<CoverageCollector.Area>();
                 foreach (DrawingLayer layer in layers)
                 {
-                    if (!layer.IsVisible) { continue; }
+                    if (!layer.IsVisibleAt(_time)) { continue; }
                     HardEdgeMatrix parent = GetCoverageLayerMatrix(layer, size);
                     foreach (DrawingElement element in layer.GetElements()) { CoverageCollector.Collect(element, parent, _time, areas); }
                 }
@@ -840,7 +1154,7 @@ public sealed class DrawingRenderer : IDisposable
             SKRect drawingRect = CanvasCalibration.GetDrawingRect(size, _calibrationSize);
             foreach (DrawingLayer layer in layers)
             {
-                if (!layer.IsVisible) { continue; }
+                if (!layer.IsVisibleAt(_time)) { continue; }
                 using SKBitmap bitmap = RenderLayerBitmap(layer, size, drawingRect);
                 if (bitmap == null) { continue; }
                 byte[] bytes = bitmap.Bytes;
@@ -915,7 +1229,7 @@ public sealed class DrawingRenderer : IDisposable
             var areas = new List<CoverageCollector.Area>();
             foreach (DrawingLayer layer in layers)
             {
-                if (!layer.IsVisible) { continue; }
+                if (!layer.IsVisibleAt(_time)) { continue; }
                 HardEdgeMatrix parent = GetCoverageLayerMatrix(layer, size);
                 foreach (DrawingElement element in layer.GetElements())
                 {
@@ -986,15 +1300,19 @@ public sealed class DrawingRenderer : IDisposable
         {
             SceneLayerState state = _sceneLayers[i];
             DrawingLayer layer = layers[i];
-            if (!ReferenceEquals(state.Layer, layer) || state.Visible != layer.IsVisible) { return true; }
-            if (!layer.IsVisible) { continue; }
+            bool visible = layer.IsVisibleAt(_time);
+            if (!ReferenceEquals(state.Layer, layer) || state.Visible != visible) { return true; }
+            if (!visible) { continue; }
             if (state.ResetVersion != layer.ResetVersion
                 || state.Opacity != layer.Opacity
+                || state.BlendMode != layer.BlendMode
                 || state.ElementCount != _layerCaches[layer].DrawnElementCount
                 || state.ContentVersion != _layerCaches[layer].ContentVersion)
             {
                 return true;
             }
+            TryGetLayerShift(layer, _lastDrawingRect, out float dx, out float dy);
+            if (state.ShiftX != dx || state.ShiftY != dy) { return true; }
         }
 
         return false;
@@ -1043,18 +1361,15 @@ public sealed class DrawingRenderer : IDisposable
                 sceneCanvas.SaveLayer(groupPaint);
             }
 
-            foreach (DrawingLayer layer in layers)
+            foreach (DrawingLayer layer in CompositeOrder(layers))
             {
-                if (!layer.IsVisible) { continue; }
+                if (!layer.IsVisibleAt(_time)) { continue; }
                 LayerCache cache = _layerCaches[layer];
                 byte layerAlpha = ScaleAlpha(LayerOpacity, layer.Opacity);
                 if (cache.DrawnElementCount > 0 && layerAlpha > 0)
                 {
-                    using var compositePaint = new SKPaint
-                    {
-                        Color = SKColors.White.WithAlpha(layerAlpha),
-                    };
-                    sceneCanvas.DrawBitmap(cache.Bitmap, cacheDest, SKSamplingOptions.Default, compositePaint);
+                    using SKPaint compositePaint = CreateLayerCompositePaint(layer, layerAlpha);
+                    DrawLayerComposite(sceneCanvas, layer, cache.Bitmap, cacheDest, drawingRect, compositePaint);
                 }
             }
 
@@ -1069,19 +1384,23 @@ public sealed class DrawingRenderer : IDisposable
         _sceneLayers.Clear();
         foreach (DrawingLayer layer in layers)
         {
-            if (!layer.IsVisible)
+            if (!layer.IsVisibleAt(_time))
             {
                 _sceneLayers.Add(new SceneLayerState { Layer = layer, Visible = false });
                 continue;
             }
+            TryGetLayerShift(layer, drawingRect, out float shiftX, out float shiftY);
             _sceneLayers.Add(new SceneLayerState
             {
                 Layer = layer,
                 Visible = true,
+                ShiftX = shiftX,
+                ShiftY = shiftY,
                 ResetVersion = layer.ResetVersion,
                 ElementCount = _layerCaches[layer].DrawnElementCount,
                 ContentVersion = _layerCaches[layer].ContentVersion,
                 Opacity = layer.Opacity,
+                BlendMode = layer.BlendMode,
             });
         }
         _sceneDirty = false;
@@ -1137,9 +1456,9 @@ public sealed class DrawingRenderer : IDisposable
 
         //A masked layer, or one with effects, is post-processed as a whole: it is redrawn whole
         //  whenever anything that goes into it changes, and otherwise kept as it is
-        if (layer.HasPostProcessing)
+        if (NeedsPostProcessing(layer))
         {
-            long stamp = GetPostProcessStamp(layer, elements);
+            long stamp = GetPostProcessStamp(layer, elements, cacheRect);
             if (!needsFullRedraw && cache.PostProcessed && cache.PostStamp == stamp) { return; }
             LayerFullRedrawCount++;
             cache.Dispose();
@@ -1182,7 +1501,8 @@ public sealed class DrawingRenderer : IDisposable
         {
             bool drew = false;
             using var cacheCanvas = new SKCanvas(cache.Bitmap);
-            PaintContext context = CreatePaintContext(layer, cacheSize.Width, cacheSize.Height, cacheRect.Width / _calibrationSize.Width);
+            PaintContext context = CreatePaintContext(layer, cacheSize.Width, cacheSize.Height, cacheRect);
+            using DeviceRaster.Scope device = DeviceRaster.Enter(cacheSize.Width, cacheSize.Height);
             for (int i = cache.DrawnElementCount; i < elements.Length; i++)
             {
                 DrawingElement element = elements[i];
@@ -1257,23 +1577,37 @@ public sealed class DrawingRenderer : IDisposable
 
     //A layer's private bitmap: every element that exists at the render time, then the layer's
     //  mask and effects
-    private SKBitmap DrawLayerBitmap(DrawingLayer layer, DrawingElement[] elements, SKSizeI size, SKRect drawingRect, bool hasView)
+    //  (`look`: the render-time look the elements are drawn under, null for none)
+    private SKBitmap DrawLayerBitmap(DrawingLayer layer, DrawingElement[] elements, SKSizeI size, SKRect drawingRect, bool hasView,
+        SceneLook look = null)
     {
         var bitmap = new SKBitmap(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         float scale = drawingRect.Width / _calibrationSize.Width;
+        LayerFrame frame = CreateLayerFrame(layer, drawingRect, look);
+        //A surface finish's height record: the layer's stroke sets add their paint while they are drawn
+        HeightSink heights = frame?.Surface != null && frame.Surface.HasFinish
+            ? new HeightSink(size.Width, size.Height, frame.Surface.Impasto)
+            : null;
         using (var canvas = new SKCanvas(bitmap))
         {
             canvas.Clear(SKColors.Transparent);
-            PaintContext context = CreatePaintContext(layer, size.Width, size.Height, scale);
-            foreach (DrawingElement element in elements)
+            PaintContext context = CreatePaintContext(layer, size.Width, size.Height, drawingRect);
+            using DeviceRaster.Scope device = DeviceRaster.Enter(size.Width, size.Height);
+            using HeightSink.Scope heightScope = HeightSink.Enter(heights);
+            using (SceneLook.Enter(look))
             {
-                if (element.IsDynamic && !element.IsVisibleAt(_time)) { continue; }
-                DrawElement(canvas, element, drawingRect, layer, hasView, context);
+                foreach (DrawingElement element in elements)
+                {
+                    if (element.IsDynamic && !element.IsVisibleAt(_time)) { continue; }
+                    DrawElement(canvas, element, drawingRect, layer, hasView, context);
+                }
             }
 
             DrawingMask mask = layer.Mask;
             if (mask != null)
             {
+                using HeightSink.Scope noHeights = HeightSink.Enter(null);
+                using FixedWidthStroke.Scope reference = FixedWidthStroke.Enter(context.Reference);
                 canvas.Save();
                 canvas.Translate(drawingRect.Left, drawingRect.Top);
                 canvas.Scale(scale);
@@ -1283,11 +1617,17 @@ public sealed class DrawingRenderer : IDisposable
             }
         }
 
-        DrawingEffects effects = layer.Effects;
-        if (effects != null && !effects.IsEmpty)
+        //The post-process, in this order: the effects' blur; the frame operations (bloom light; the
+        //  surface finish and the water; tone curve, gamma, vignette, bloom added); the glow and
+        //  shadow under the content; the layer transition's pass. A look with effects off leaves the
+        //  effects out
+        DrawingEffects effects = look != null && !look.Effects ? null : layer.Effects;
+        bool hasEffects = effects != null && !effects.IsEmpty;
+        if (frame?.Surface != null) { frame.Surface.Heights = heights; }
+        if (hasEffects || frame != null)
         {
             Matrix3x2 device = layer.Transform.ToMatrix() * GetCameraMatrix(layer) * Matrix3x2.CreateScale(scale);
-            SKBitmap processed = EffectProcessor.ApplyToLayer(bitmap, effects, device, GetSceneRotation(layer));
+            SKBitmap processed = EffectProcessor.ApplyToLayer(bitmap, hasEffects ? effects : null, device, GetSceneRotation(layer), frame);
             bitmap.Dispose();
             bitmap = processed;
         }
@@ -1297,7 +1637,7 @@ public sealed class DrawingRenderer : IDisposable
     //Everything a post-processed layer's pixels depend on, as one state value: its elements
     //  (count, reset version, each dynamic element's visibility and state), its mask (with a mask
     //  layer's own content) and its effects
-    private long GetPostProcessStamp(DrawingLayer layer, DrawingElement[] elements)
+    private long GetPostProcessStamp(DrawingLayer layer, DrawingElement[] elements, SKRect drawingRect)
     {
         ulong hash = DrawingElement.MixStamp(0x13198A2E03707344UL, (ulong)elements.Length);
         hash = DrawingElement.MixStamp(hash, (ulong)layer.ResetVersion);
@@ -1312,15 +1652,23 @@ public sealed class DrawingRenderer : IDisposable
         hash = DrawingElement.MixStamp(hash, mask == null ? 0UL : (ulong)mask.GetStamp(_time));
         DrawingEffects effects = layer.Effects;
         hash = DrawingElement.MixStamp(hash, effects == null ? 0UL : effects.GetStateHash());
+        LayerFrame frame = CreateLayerFrame(layer, drawingRect);
+        if (frame != null) { hash = DrawingElement.MixStamp(hash, frame.GetStateHash()); }
         return (long)hash;
     }
 
     private void DrawElement(SKCanvas canvas, DrawingElement element, SKRect drawingRect, DrawingLayer layer, bool hasView,
         PaintContext context)
     {
+        //The drawing's reference space, for strokes whose width does not scale with the element
+        using FixedWidthStroke.Scope reference = FixedWidthStroke.Enter(context.Reference);
+        //The render time, for elements whose picture is a function of the session's time
+        using RenderClock.Scope clock = RenderClock.Enter(_time);
+
         //A plain element on a layer without a view takes the original drawing code exactly,
-        //  so drawings that use none of the animation model keep their pixels
-        if (!hasView && !NeedsCalibratedPath(element))
+        //  so drawings that use none of the animation model keep their pixels (a look that
+        //  repaints shapes goes through the element painter, where the look is applied)
+        if (!hasView && !NeedsCalibratedPath(element) && !SceneLook.PaintsDifferently)
         {
             if (element is Stroke stroke)
             {
@@ -1345,7 +1693,7 @@ public sealed class DrawingRenderer : IDisposable
     private static bool NeedsCalibratedPath(DrawingElement element)
         => element.IsDynamic
             && (!element.Transform.IsIdentity || element.Opacity < 1f || element is DrawingGroup || element is AnimatedShape
-                || element is SpriteShape || element.HasEffects);
+                || element is SpriteShape || element is BrushStrokesShape || element.HasEffects || element.IsBlended);
 
     //The layer's view - the camera as this layer feels it, then the layer's own transform -
     //  as one matrix in calibrated units; false (and the identity) when it has none
@@ -1366,8 +1714,13 @@ public sealed class DrawingRenderer : IDisposable
     }
 
     //The paint context for one layer's bitmap: device size, calibration scale and the scene's turn
-    private PaintContext CreatePaintContext(DrawingLayer layer, int width, int height, float scale)
-        => new PaintContext(width, height, scale, GetSceneRotation(layer));
+    private PaintContext CreatePaintContext(DrawingLayer layer, int width, int height, SKRect drawingRect)
+    {
+        float scale = drawingRect.Width / _calibrationSize.Width;
+        Matrix3x2 reference = GetCameraMatrix(layer) * Matrix3x2.CreateScale(scale)
+            * Matrix3x2.CreateTranslation(drawingRect.Left, drawingRect.Top);
+        return new PaintContext(width, height, scale, GetSceneRotation(layer), reference);
+    }
 
     //How the camera, as this layer feels it, turns the scene (its roll; the identity without one)
     private Matrix3x2 GetSceneRotation(DrawingLayer layer)

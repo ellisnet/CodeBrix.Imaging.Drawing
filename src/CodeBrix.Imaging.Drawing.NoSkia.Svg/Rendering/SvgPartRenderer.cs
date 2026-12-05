@@ -5,8 +5,15 @@ using CodeBrix.Imaging.Drawing.Models;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.Model;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Drawing.Paths;
+#if !NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#endif
 
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg.Rendering;
+#endif
 
 // <summary>
 // One part's override, frozen for one re-recording: as if the element were wrapped in a group
@@ -50,15 +57,27 @@ internal static class SvgPartRenderer
     // Records the scene with the overrides; the pictures made afresh for trimmed parts are
     //   returned in <paramref name="transient"/> so the caller converts them without caching
     public static SKPicture Record(SvgSceneDocument scene, IReadOnlyDictionary<string, SvgPartState> parts,
-        NoSkiaModel model, HashSet<SKPicture> transient)
+        HashSet<SKPicture> transient)
+        => Record(scene, parts, transient, null, null);
+
+    // The same with the record options (blend modes, isolation, non-scaling strokes, a look, the
+    //   effects switch); null options record exactly what the overload above records
+    public static SKPicture Record(SvgSceneDocument scene, IReadOnlyDictionary<string, SvgPartState> parts,
+        HashSet<SKPicture> transient, SvgRecordOptions options, ImagingSvgAssetLoader assetLoader)
     {
         SKRect cull = scene.CullRect;
         if (cull.IsEmpty) { cull = scene.Root.TransformedBounds; }
         if (cull.IsEmpty) { return null; }
         var recorder = new SKPictureRecorder();
         SKCanvas canvas = recorder.BeginRecording(cull);
-        var walk = new Walk(scene, parts, model, transient);
+        if (options != null && options.IsEmpty) { options = null; }
+        var walk = new Walk(scene, parts, transient, options, assetLoader);
+        //A document whose elements blend is isolated as a whole (the SVG root is a stacking
+        //  context): its blending stays among its own content
+        bool isolateRoot = options != null && options.BlendModes != null && options.BlendModes.Count > 0;
+        if (isolateRoot) { canvas.SaveLayer(null); }
         walk.Render(scene.Root, canvas, Matrix3x2.Identity, null, true);
+        if (isolateRoot) { canvas.Restore(); }
         return recorder.EndRecording();
     }
 
@@ -95,15 +114,25 @@ internal static class SvgPartRenderer
     {
         private readonly SvgSceneDocument _scene;
         private readonly IReadOnlyDictionary<string, SvgPartState> _parts;
-        private readonly NoSkiaModel _model;
         private readonly HashSet<SKPicture> _transient;
+        private readonly SvgRecordOptions _options;
+        private readonly SvgDisplayListRewriter _rewriter;
 
-        public Walk(SvgSceneDocument scene, IReadOnlyDictionary<string, SvgPartState> parts, NoSkiaModel model, HashSet<SKPicture> transient)
+        // The row-vector matrix the canvas maps the current node's PARENT content through (picture
+        //   space), overrides included - kept only when the options need it
+        private Matrix3x2 _actual = Matrix3x2.Identity;
+
+        // Above zero while mask content is walked (its colours are coverage: no look)
+        private int _coverage;
+
+        public Walk(SvgSceneDocument scene, IReadOnlyDictionary<string, SvgPartState> parts, HashSet<SKPicture> transient,
+            SvgRecordOptions options, ImagingSvgAssetLoader assetLoader)
         {
             _scene = scene;
             _parts = parts;
-            _model = model;
             _transient = transient;
+            _options = options;
+            _rewriter = options == null ? null : new SvgDisplayListRewriter(options, transient, assetLoader);
         }
 
         // `original` is the doc-space matrix the node's parent has in the scene as authored (no
@@ -119,6 +148,22 @@ internal static class SvgPartRenderer
             if (state != null && state.HasTrim) { trim = state; }
 
             int wrappers = 0;
+            Matrix3x2 actualBefore = _actual;
+            if (_options != null && node.ElementId != null)
+            {
+                //mix-blend-mode composites the element as rendered (its overrides included) onto
+                //  what is below it; isolation keeps the blending inside the element
+                if (_options.BlendModes != null && _options.BlendModes.TryGetValue(node.ElementId, out SKBlendMode blend))
+                {
+                    canvas.SaveLayer(new SKPaint { BlendMode = blend });
+                    wrappers++;
+                }
+                else if (_options.Isolated != null && _options.Isolated.Contains(node.ElementId))
+                {
+                    canvas.SaveLayer(null);
+                    wrappers++;
+                }
+            }
             if (state != null && state.HasTransform)
             {
                 Matrix3x2 e = state.GetMatrix(node.TransformedBounds);
@@ -128,6 +173,7 @@ internal static class SvgPartRenderer
                     Matrix3x2 x = original * e * inverse;
                     canvas.Save();
                     canvas.SetMatrix(ToShim(x));
+                    _actual = x * _actual;
                     wrappers++;
                 }
             }
@@ -144,6 +190,7 @@ internal static class SvgPartRenderer
             RenderNode(node, canvas, original, trim, enableTransform);
 
             for (int i = 0; i < wrappers; i++) { canvas.Restore(); }
+            _actual = actualBefore;
         }
 
         private void RenderNode(SvgSceneNode node, SKCanvas canvas, Matrix3x2 original, SvgPartState trim, bool enableTransform)
@@ -156,10 +203,12 @@ internal static class SvgPartRenderer
             }
 
             Matrix3x2 local = original;
+            Matrix3x2 actualBefore = _actual;
             if (enableTransform && !node.Transform.IsIdentity)
             {
                 canvas.SetMatrix(node.Transform);
                 local = ToNumerics(node.Transform) * original;
+                _actual = ToNumerics(node.Transform) * _actual;
             }
 
             if (node.Clip is { } clip)
@@ -188,19 +237,27 @@ internal static class SvgPartRenderer
                 canvas.SaveLayer(opacity);
             }
 
-            if (node.Filter is { } filter)
+            //The effects switch leaves filters out (the content is drawn unfiltered)
+            bool filtered = node.Filter is not null && !(_options != null && _options.EffectsOff && _coverage == 0);
+            if (filtered)
             {
                 if (node.FilterClip is { } filterClip)
                 {
                     canvas.ClipRect(filterClip, SKClipOperation.Intersect);
                 }
 
-                canvas.SaveLayer(filter);
+                canvas.SaveLayer(node.Filter);
             }
 
             if (node.IsRenderable && node.LocalModel is { } localModel)
             {
-                canvas.DrawPicture(trim != null ? Trimmed(localModel, trim) : localModel);
+                SKPicture drawn = trim != null ? Trimmed(localModel, trim) : localModel;
+                if (_rewriter != null)
+                {
+                    bool nonScaling = node.ElementId != null && _options.NonScalingStrokes != null && _options.NonScalingStrokes.Contains(node.ElementId);
+                    drawn = _rewriter.Rewrite(drawn, _actual, nonScaling, _coverage > 0);
+                }
+                canvas.DrawPicture(drawn);
             }
 
             for (int i = 0; i < node.Children.Count; i++)
@@ -211,11 +268,13 @@ internal static class SvgPartRenderer
             if (node.MaskNode is { } maskNode && node.MaskDstIn is { } maskDstIn && mask)
             {
                 canvas.SaveLayer(maskDstIn);
+                _coverage++;
                 Render(maskNode, canvas, local, null, true);
+                _coverage--;
                 canvas.Restore();
             }
 
-            if (node.Filter is not null)
+            if (filtered)
             {
                 canvas.Restore();
             }
@@ -231,6 +290,7 @@ internal static class SvgPartRenderer
             }
 
             canvas.Restore();
+            _actual = actualBefore;
         }
 
         // A copy of a node's own drawing whose stroked paths are cut to the trim range (fills,
@@ -257,32 +317,10 @@ internal static class SvgPartRenderer
 
         private SKPath TrimPath(SKPath path, float start, float end)
         {
-            DrawingPath drawing = _model.ToDrawingPath(path);
-            if (drawing == null) { return null; }
-            PathGeometry geometry = PathGeometry.FromDrawingPath(drawing).Trim(start, end);
-            if (geometry.IsEmpty) { return null; }
-            var result = new SKPath { FillType = path.FillType };
-            foreach (PathContour contour in geometry.Contours)
-            {
-                result.MoveTo(contour.StartPoint.X, contour.StartPoint.Y);
-                foreach (PathSegment segment in contour.GetSegments())
-                {
-                    switch (segment.Kind)
-                    {
-                        case PathSegmentKind.Quadratic:
-                            result.QuadTo(segment.Control1.X, segment.Control1.Y, segment.End.X, segment.End.Y);
-                            break;
-                        case PathSegmentKind.Cubic:
-                            result.CubicTo(segment.Control1.X, segment.Control1.Y, segment.Control2.X, segment.Control2.Y, segment.End.X, segment.End.Y);
-                            break;
-                        default:
-                            result.LineTo(segment.End.X, segment.End.Y);
-                            break;
-                    }
-                }
-                if (contour.IsClosed) { result.Close(); }
-            }
-            return result;
+            //The shared shim-path arithmetic, so both packages trim exactly the same points
+            PathGeometry geometry = ShimPaths.Geometry(path, null);
+            if (geometry == null) { return null; }
+            return ShimPaths.FromGeometry(geometry.Trim(start, end), path.FillType);
         }
     }
 }

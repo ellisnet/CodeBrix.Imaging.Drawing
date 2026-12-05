@@ -44,10 +44,13 @@ public class NoSkiaPublicSurfaceTests
     private static readonly string[] ExportedSvgTypes =
     {
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvg",
+        "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgAnimationFrame",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgAspect",
+        "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgFeatures",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgNode",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgNodeKind",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgPart",
+        "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgPartOverride",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgScene",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgSessionExtensions",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgShape",
@@ -55,6 +58,7 @@ public class NoSkiaPublicSurfaceTests
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgWarning",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.DrawingSvgWarningKind",
         "CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering.NoSkiaFontRegistry",
+        "CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering.SvgFontRegistry",
     };
 
     private static Assembly CoreAssembly => typeof(DrawingCanvas).Assembly;

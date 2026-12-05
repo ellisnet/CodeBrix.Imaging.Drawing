@@ -18,6 +18,8 @@ namespace AnimationDemoApp;
 ///                                              #   side-by-side "compare" image)
 /// dotnet run -- --scene text,fade              # only those scenes (any of the above), on their own timeline
 /// dotnet run -- --list                         # the scenes, with their times
+/// dotnet run -- --sequence 3,5,12             # numbered frames from 3 s to 5 s at 12 per second -> Output/sequence
+/// dotnet run -- --stills 2 --out FOLDER         # stills or a sequence into another folder
 /// dotnet run -- --engine skia                  # any of the above with chosen painters: a comma-separated list of
 ///                                              #   skia and noskia (the default is skia,noskia)
 /// </code>
@@ -51,7 +53,9 @@ internal static class Program
                 painters.Add(engine == "noskia" ? new NoSkiaPainter(scenes) : new DemoFramePainter("skia", scenes));
             }
 
-            if (options.TryGetValue("stills", out string times)) return Stills(painters, times, OutputFolder());
+            string output = options.TryGetValue("out", out string chosenFolder) && chosenFolder.Length > 0 ? chosenFolder : OutputFolder();
+            if (options.TryGetValue("stills", out string times)) return Stills(painters, times, output);
+            if (options.TryGetValue("sequence", out string range)) return Sequence(painters, range, output);
             return LiveWindow.Run(painters, catalog);
         }
         catch (Exception e) when (e is ArgumentException or FormatException or IOException or InvalidOperationException)
@@ -109,6 +113,35 @@ internal static class Program
             Console.WriteLine(compare);
         }
 
+        return 0;
+    }
+
+    //Numbered frames between two times (both included) at a frame rate, one file per painter and frame:
+    //  sequence/frame-<painter>-0000.png, -0001.png, ... - for judging motion without a window
+    private static int Sequence(List<IFramePainter> painters, string range, string output)
+    {
+        string[] parts = range.Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length != 3) throw new ArgumentException("--sequence takes start,end,fps (seconds, seconds, frames per second).");
+        double start = double.Parse(parts[0], CultureInfo.InvariantCulture);
+        double end = double.Parse(parts[1], CultureInfo.InvariantCulture);
+        double fps = double.Parse(parts[2], CultureInfo.InvariantCulture);
+        if (!(fps > 0) || end < start) throw new ArgumentException("--sequence needs end >= start and a positive frame rate.");
+        string folder = Path.Combine(output, "sequence");
+        byte[] frame = new byte[DemoFrame.Bytes];
+        int count = (int)Math.Floor(((end - start) * fps) + 1e-9) + 1;
+        for (int n = 0; n < count; n++)
+        {
+            double seconds = start + (n / fps);
+            foreach (IFramePainter painter in painters) painter.Prepare(seconds);
+            foreach (IFramePainter painter in painters)
+            {
+                painter.RenderFrame(seconds, frame);
+                string path = Path.Combine(folder, "frame-" + painter.Name + "-" + n.ToString("0000", CultureInfo.InvariantCulture) + ".png");
+                FrameFiles.SaveRgba(frame, DemoFrame.Width, DemoFrame.Height, path);
+            }
+        }
+
+        Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0} frames per painter -> {1}", count, folder));
         return 0;
     }
 

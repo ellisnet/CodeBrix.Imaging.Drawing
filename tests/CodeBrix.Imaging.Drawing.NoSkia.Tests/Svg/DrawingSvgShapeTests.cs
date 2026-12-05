@@ -3,14 +3,18 @@ using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.Animation;
 using CodeBrix.Imaging.Drawing.Effects;
 using CodeBrix.Imaging.Drawing.Models;
-using CodeBrix.Imaging.Drawing.NoSkia;
-using CodeBrix.Imaging.Drawing.NoSkia.Svg;
 using CodeBrix.Imaging.Drawing.Paths;
 using CodeBrix.Imaging.Drawing.SafeAreas;
 using CodeBrix.Imaging.Drawing.Shapes;
 using CodeBrix.Imaging.PixelFormats;
 using SilverAssertions;
 using Xunit;
+#if NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+using CodeBrix.Imaging.Drawing.Svg;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.Tests.Svg;
 

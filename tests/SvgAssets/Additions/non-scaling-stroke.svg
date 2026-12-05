@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 60 30">
+  <!-- Written for this repository's tests: non-scaling strokes next to ordinary ones, the viewBox scaling everything four times. -->
+  <rect width="60" height="30" fill="#ffffff"/>
+  <g transform="translate(5 5) scale(2 1)">
+    <rect x="0" y="0" width="10" height="10" fill="#d0e8ff" stroke="#2050a0" stroke-width="1"/>
+    <rect x="12" y="0" width="10" height="10" fill="#d0e8ff" stroke="#2050a0" stroke-width="1" vector-effect="non-scaling-stroke"/>
+  </g>
+  <path d="M 5 20 Q 20 12 30 22 T 55 20" fill="none" stroke="#c03030" stroke-width="1.5" style="vector-effect: non-scaling-stroke"/>
+  <path d="M 5 26 Q 20 18 30 28 T 55 26" fill="none" stroke="#30a030" stroke-width="1.5"/>
+</svg>

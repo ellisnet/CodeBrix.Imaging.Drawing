@@ -1,12 +1,17 @@
 using System.Collections.Generic;
 using System.Linq;
-using CodeBrix.Imaging.Drawing.NoSkia;
-using CodeBrix.Imaging.Drawing.NoSkia.Svg;
-using CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Drawing.TestSupport;
 using SilverAssertions;
 using Xunit;
+#if NOSKIA
+using CodeBrix.Imaging.Drawing.NoSkia;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
+#else
+using CodeBrix.Imaging.Drawing.Svg;
+using CodeBrix.Imaging.Drawing.Svg.Rendering;
+#endif
 
 //The test project aliases the SK names onto the Drawing workalike types (see
 //  NoSkiaTypeAliases.cs), so the compiler's own intermediate types need their own names here
@@ -43,26 +48,34 @@ public class DrawingSvgWarningTests
         record(canvas);
 
         var warnings = new List<DrawingSvgWarning>();
+#if NOSKIA
         var converter = new DrawingPictureConverter(new NoSkiaModel(), null)
         {
             Warning = (kind, message) => warnings.Add(new DrawingSvgWarning(kind, message)),
         };
         converter.Convert(recorder.EndRecording());
+#else
+        var model = new SkiaSvgModel(new ImagingSvgAssetLoader(new SvgFontRegistry()))
+        {
+            Warning = (kind, message) => warnings.Add(new DrawingSvgWarning(kind, message)),
+        };
+        model.Convert(recorder.EndRecording());
+#endif
         return warnings;
     }
 
     [Fact]
-    public void An_unsupported_filter_primitive_is_reported_once_the_document_is_rendered()
+    public void A_filter_attribute_that_is_not_honoured_is_reported_once_the_document_is_rendered()
     {
-        //Arrange + Act - feMorphology passes its input through unchanged
+        //Arrange + Act - feConvolveMatrix is drawn, its kernelUnitLength is not honoured
         List<DrawingSvgWarningKind> kinds = Convert(
             @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""100"" height=""100"" viewBox=""0 0 100 100"">
-  <defs><filter id=""f""><feMorphology operator=""dilate"" radius=""2""/></filter></defs>
+  <defs><filter id=""f""><feConvolveMatrix order=""3"" kernelMatrix=""0 1 0 1 1 1 0 1 0"" kernelUnitLength=""2""/></filter></defs>
   <rect x=""10"" y=""10"" width=""50"" height=""50"" fill=""red"" filter=""url(#f)""/>
 </svg>", render: true);
 
         //Assert
-        kinds.Should().Contain(DrawingSvgWarningKind.UnsupportedFilterPrimitive);
+        kinds.Should().Equal(new[] { DrawingSvgWarningKind.FilterAttributeIgnored });
     }
 
     [Fact]
@@ -71,7 +84,7 @@ public class DrawingSvgWarningTests
         //Arrange + Act - the same document, loaded but never drawn
         List<DrawingSvgWarningKind> kinds = Convert(
             @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""100"" height=""100"" viewBox=""0 0 100 100"">
-  <defs><filter id=""f""><feMorphology operator=""dilate"" radius=""2""/></filter></defs>
+  <defs><filter id=""f""><feConvolveMatrix order=""3"" kernelMatrix=""0 1 0 1 1 1 0 1 0"" kernelUnitLength=""2""/></filter></defs>
   <rect x=""10"" y=""10"" width=""50"" height=""50"" fill=""red"" filter=""url(#f)""/>
 </svg>", render: false);
 
@@ -81,17 +94,28 @@ public class DrawingSvgWarningTests
     }
 
     [Fact]
-    public void A_turbulence_primitive_reports_that_it_was_dropped()
+    public void Every_svg_filter_primitive_is_drawn_and_reports_nothing()
     {
-        //Arrange + Act
+        //Arrange + Act - morphology, turbulence, tiling, displacement, convolution and both
+        //  lighting primitives are evaluated in both packages
         List<DrawingSvgWarningKind> kinds = Convert(
-            @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""100"" height=""100"" viewBox=""0 0 100 100"">
-  <defs><filter id=""f""><feTurbulence baseFrequency=""0.05"" numOctaves=""2""/></filter></defs>
-  <rect x=""10"" y=""10"" width=""50"" height=""50"" fill=""red"" filter=""url(#f)""/>
+            @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""300"" height=""100"" viewBox=""0 0 300 100"">
+  <defs>
+    <filter id=""m""><feMorphology operator=""dilate"" radius=""2""/></filter>
+    <filter id=""t""><feTurbulence baseFrequency=""0.05"" numOctaves=""2"" result=""n""/><feDisplacementMap in=""SourceGraphic"" in2=""n"" scale=""6""/></filter>
+    <filter id=""k""><feConvolveMatrix order=""3"" kernelMatrix=""0 1 0 1 1 1 0 1 0""/><feTile/></filter>
+    <filter id=""d""><feDiffuseLighting><feDistantLight azimuth=""45"" elevation=""45""/></feDiffuseLighting></filter>
+    <filter id=""s""><feSpecularLighting><fePointLight x=""250"" y=""20"" z=""30""/></feSpecularLighting></filter>
+  </defs>
+  <rect x=""10"" y=""10"" width=""40"" height=""40"" fill=""red"" filter=""url(#m)""/>
+  <rect x=""70"" y=""10"" width=""40"" height=""40"" fill=""green"" filter=""url(#t)""/>
+  <rect x=""130"" y=""10"" width=""40"" height=""40"" fill=""blue"" filter=""url(#k)""/>
+  <rect x=""190"" y=""10"" width=""40"" height=""40"" fill=""gray"" filter=""url(#d)""/>
+  <rect x=""250"" y=""10"" width=""40"" height=""40"" fill=""gray"" filter=""url(#s)""/>
 </svg>", render: true);
 
         //Assert
-        kinds.Should().Contain(DrawingSvgWarningKind.TurbulenceDropped);
+        kinds.Should().BeEmpty();
     }
 
     [Fact]
@@ -173,10 +197,10 @@ public class DrawingSvgWarningTests
     [Fact]
     public void The_same_warning_is_reported_once_however_often_it_happens()
     {
-        //Arrange - two elements sharing one unsupported filter, rendered twice
+        //Arrange - two elements sharing one filter whose attribute is not honoured, rendered twice
         using var svg = new DrawingSvg();
         svg.FromSvg(@"<svg xmlns=""http://www.w3.org/2000/svg"" width=""200"" height=""100"" viewBox=""0 0 200 100"">
-  <defs><filter id=""f""><feMorphology operator=""dilate"" radius=""2""/></filter></defs>
+  <defs><filter id=""f""><feConvolveMatrix order=""3"" kernelMatrix=""0 1 0 1 1 1 0 1 0"" kernelUnitLength=""2""/></filter></defs>
   <rect x=""10"" y=""10"" width=""50"" height=""50"" fill=""red"" filter=""url(#f)""/>
   <rect x=""100"" y=""10"" width=""50"" height=""50"" fill=""blue"" filter=""url(#f)""/>
 </svg>").Should().BeTrue();
@@ -187,8 +211,8 @@ public class DrawingSvgWarningTests
 
         //Assert
         svg.Warnings.Should().HaveCount(1);
-        svg.Warnings[0].Kind.Should().Be(DrawingSvgWarningKind.UnsupportedFilterPrimitive);
-        svg.Warnings[0].Message.Should().Contain("feMorphology");
+        svg.Warnings[0].Kind.Should().Be(DrawingSvgWarningKind.FilterAttributeIgnored);
+        svg.Warnings[0].Message.Should().Contain("kernelUnitLength");
     }
 
     [Fact]

@@ -107,6 +107,15 @@ internal static class FilterEffectsService
         return (float)Math.Pow((srgb + 0.055f) / 1.055f, 2.4f);
     }
 
+    // Converts an sRGB colour to linearRGB with the same 8-bit table that SRGBToLinearGamma applies
+    // to images, so a colour parameter of a primitive (the lighting colour) lands in the same space
+    // as that primitive's converted inputs. Alpha is kept.
+    internal static SKColor SRGBToLinear(SKColor color)
+    {
+        var table = s_sRGBtoLinearRGB;
+        return new SKColor(table[color.Red], table[color.Green], table[color.Blue], color.Alpha);
+    }
+
     internal static SKColorFilter LinearToSRGBGamma()
     {
         return SKColorFilter.CreateTable(s_Identity, s_linearRGBtoSRGB, s_linearRGBtoSRGB, s_linearRGBtoSRGB);

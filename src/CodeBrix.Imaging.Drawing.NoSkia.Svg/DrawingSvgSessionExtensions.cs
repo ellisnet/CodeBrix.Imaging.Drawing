@@ -1,9 +1,13 @@
 using System;
 using CodeBrix.Imaging.Drawing.Shapes;
 
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg;
+#endif
 
-/// <summary>The session's SVG helper (NoSkia package only): <c>session.DrawSvg(svg, destination)</c>.</summary>
+/// <summary>The session's SVG helper: <c>session.DrawSvg(svg, destination)</c>.</summary>
 public static class DrawingSvgSessionExtensions
 {
     /// <summary>

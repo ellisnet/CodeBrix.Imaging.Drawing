@@ -9,18 +9,35 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
 
 // VENDORING SHIM: The CodeBrix.SvgParse package grants InternalsVisibleTo only to the
 // original "CodeBrix.SkiaSvg" assembly. This vendored assembly has a different name, so
-// the three internal members the vendored code relied on are re-provided here:
+// the internal members the vendored code relies on are re-provided here:
 //   1. SvgElementAddress - an internal SvgParse class built entirely on public API; a
 //      verbatim local copy lives below (it shadows the inaccessible SvgParse one because
 //      types in the containing namespace take precedence over using-imported types).
-//   2. SvgElement._parent (internal field) - accessed via cached reflection, used both to
-//      temporarily re-parent an element during compilation (WithTemporaryParent) and to
-//      scope anchor CSS inheritance in SvgSceneTextCompiler.
+//   2. SvgElement._parent (internal field) - accessed via cached reflection, used to
+//      temporarily re-parent an element during compilation (WithTemporaryParent), to
+//      scope anchor CSS inheritance in SvgSceneTextCompiler, and to give the href-free copy
+//      of a cyclic gradient its original parent in SvgScenePaintingService.GetAcyclicGradient.
+//   3. SvgElement.Attributes (internal property; its type, SvgAttributeCollection, is public) -
+//      read via cached reflection by SvgScenePaintingService.GetAcyclicGradient, which copies
+//      attributes along a cyclic gradient's href chain onto a detached, href-free copy.
+// TEMPORARY WORKAROUND for 2.: CodeBrix.SvgParse's working tree makes WithTemporaryParent public
+// and adds SvgElement.SetDetachedParent; once a CodeBrix.SvgParse with them is published and pinned,
+// call those instead and drop the _parent reflection (MAINTAINER-README "PENDING SVGPARSE REPLACEMENTS").
 internal static class SvgParseInternals
 {
     private static readonly FieldInfo ParentField =
         typeof(SvgElement).GetField("_parent", BindingFlags.Instance | BindingFlags.NonPublic)
         ?? throw new MissingFieldException(typeof(SvgElement).FullName, "_parent");
+
+    private static readonly PropertyInfo AttributesProperty =
+        typeof(SvgElement).GetProperty("Attributes", BindingFlags.Instance | BindingFlags.NonPublic)
+        ?? throw new MissingMemberException(typeof(SvgElement).FullName, "Attributes");
+
+    // Mirrors the internal SvgElement.Attributes property from CodeBrix.SvgParse.
+    internal static SvgAttributeCollection GetAttributes(SvgElement element)
+    {
+        return (SvgAttributeCollection)AttributesProperty.GetValue(element);
+    }
 
     internal static void SetParent(SvgElement element, SvgElement parent)
     {

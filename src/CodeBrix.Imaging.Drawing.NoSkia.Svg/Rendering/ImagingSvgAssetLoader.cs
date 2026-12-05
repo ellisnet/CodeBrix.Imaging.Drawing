@@ -7,31 +7,35 @@ using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Fonts;
 using CodeBrix.Imaging.Fonts.Unicode;
 
+#if NOSKIA
 namespace CodeBrix.Imaging.Drawing.NoSkia.Svg.Rendering;
+#else
+namespace CodeBrix.Imaging.Drawing.Svg.Rendering;
+#endif
 
 // <summary>
 // A fully managed <see cref="ISvgAssetLoader"/> implementation backed by the CodeBrix.Imaging
 // font and image machinery (no SkiaSharp, no HarfBuzz, no native code). Text measurement,
 // font metrics, and text-to-path conversion are performed against fonts registered in a
-// <see cref="NoSkiaFontRegistry"/>; when a requested family is not registered the first
+// <see cref="SvgFontRegistry"/>; when a requested family is not registered the first
 // registered font is used as a fallback, and when no fonts are registered at all every text
 // operation returns safe defaults (zero metrics and empty paths) instead of throwing.
 // </summary>
 internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
 {
-    private readonly NoSkiaFontRegistry _fontRegistry;
+    private readonly SvgFontRegistry _fontRegistry;
 
     // <summary>
     // Initializes a new instance of the <see cref="ImagingSvgAssetLoader"/> class.
     // </summary>
     // <param name="fontRegistry">The registry supplying the fonts used for text operations.</param>
-    public ImagingSvgAssetLoader(NoSkiaFontRegistry fontRegistry)
+    public ImagingSvgAssetLoader(SvgFontRegistry fontRegistry)
     {
         _fontRegistry = fontRegistry ?? throw new ArgumentNullException(nameof(fontRegistry));
     }
 
     // <summary>Gets the registry supplying the fonts used for text operations.</summary>
-    public NoSkiaFontRegistry FontRegistry => _fontRegistry;
+    public SvgFontRegistry FontRegistry => _fontRegistry;
 
     // <summary>
     // Gets or sets a value indicating whether SVG fonts (fonts defined via SVG
@@ -82,14 +86,13 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         var weight = preferredTypeface?.FontWeight ?? SKFontStyleWeight.Normal;
         var width = preferredTypeface?.FontWidth ?? SKFontStyleWidth.Normal;
         var slant = preferredTypeface?.FontSlant ?? SKFontStyleSlant.Upright;
-        var style = ToFontStyle(preferredTypeface);
         var textSize = paintPreferredTypeface?.TextSize ?? 0f;
 
-        FontFamily preferredFamily;
-        var hasPreferredFamily =
-            _fontRegistry.TryFindFamily(preferredTypeface?.FamilyName, out preferredFamily) ||
-            _fontRegistry.TryGetFirstFamily(out preferredFamily);
-        if (!hasPreferredFamily)
+        // The family the run asks for (or the first registered font's), then every registered
+        // family in registration order, are searched for each character: the face of each is the
+        // one the run's weight, width and slope choose
+        var preferredFamily = _fontRegistry.ResolveFamilyName(preferredTypeface?.FamilyName);
+        if (preferredFamily is null)
         {
             // No fonts registered at all: return a single span covering everything so the
             // caller can still lay the text out with the paint it already has.
@@ -97,21 +100,21 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
             return ret;
         }
 
-        var allFamilies = _fontRegistry.GetFamilies();
+        var allFamilies = _fontRegistry.GetFamilyNamesInOrder();
         var coverageCache = new Dictionary<string, CodeBrix.Imaging.Fonts.FontMetrics>(StringComparer.OrdinalIgnoreCase);
 
-        CodeBrix.Imaging.Fonts.FontMetrics GetMetrics(FontFamily family)
+        CodeBrix.Imaging.Fonts.FontMetrics GetMetrics(string family)
         {
-            if (!coverageCache.TryGetValue(family.Name, out var metrics))
+            if (!coverageCache.TryGetValue(family, out var metrics))
             {
-                metrics = family.CreateFont(1f, style).FontMetrics;
-                coverageCache[family.Name] = metrics;
+                metrics = CreateFont(family, weight, width, slant, 1f, false).FontMetrics;
+                coverageCache[family] = metrics;
             }
 
             return metrics;
         }
 
-        bool MatchCharacter(int codepoint, out FontFamily matched)
+        bool MatchCharacter(int codepoint, out string matched)
         {
             if (CanRenderCodepoint(GetMetrics(preferredFamily), codepoint))
             {
@@ -128,12 +131,12 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
                 }
             }
 
-            matched = default;
+            matched = null;
             return false;
         }
 
         var currentHasFamily = false;
-        FontFamily currentFamily = default;
+        string currentFamily = null;
         var currentTypefaceStartIndex = 0;
         var i = 0;
 
@@ -141,9 +144,9 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         {
             var currentTypefaceText = text.Substring(currentTypefaceStartIndex, i - currentTypefaceStartIndex);
             var advanceFamily = currentHasFamily ? currentFamily : preferredFamily;
-            var advance = MeasureAdvance(currentTypefaceText, advanceFamily, style, textSize);
+            var advance = MeasureAdvance(currentTypefaceText, CreateFont(advanceFamily, weight, width, slant, textSize, true), textSize);
             var typeface = currentHasFamily
-                ? SKTypeface.FromFamilyName(currentFamily.Name, weight, width, slant)
+                ? SKTypeface.FromFamilyName(currentFamily, weight, width, slant)
                 : null;
             ret.Add(new TypefaceSpan(currentTypefaceText, advance, typeface));
         }
@@ -166,7 +169,7 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
             }
             else if (currentHasFamily != hasMatch ||
                      (currentHasFamily && hasMatch &&
-                      !string.Equals(currentFamily.Name, matchedFamily.Name, StringComparison.OrdinalIgnoreCase)))
+                      !string.Equals(currentFamily, matchedFamily, StringComparison.OrdinalIgnoreCase)))
             {
                 YieldCurrentTypefaceText();
 
@@ -287,45 +290,51 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         }
 
         var typeface = paint.Typeface;
-        FontFamily family;
-        if (!_fontRegistry.TryFindFamily(typeface?.FamilyName, out family) &&
-            !_fontRegistry.TryGetFirstFamily(out family))
-        {
-            return null;
-        }
-
-        return family.CreateFont(paint.TextSize, ToFontStyle(typeface));
+        return CreateFont(
+            typeface?.FamilyName,
+            typeface?.FontWeight ?? SKFontStyleWeight.Normal,
+            typeface?.FontWidth ?? SKFontStyleWidth.Normal,
+            typeface?.FontSlant ?? SKFontStyleSlant.Upright,
+            paint.TextSize,
+            true);
     }
 
-    private static FontStyle ToFontStyle(SKTypeface typeface)
+    // The face the registry's CSS matching chooses for a family at the typeface's weight, width
+    // and slant (at the instance a variable face is asked for unless withInstance is false)
+    private Font CreateFont(string familyName, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant, float size, bool withInstance)
     {
-        var style = FontStyle.Regular;
-        if (typeface is null)
+        var slope = slant switch
         {
-            return style;
-        }
-
-        if ((int)typeface.FontWeight >= (int)SKFontStyleWeight.SemiBold)
-        {
-            style |= FontStyle.Bold;
-        }
-
-        if (typeface.FontSlant != SKFontStyleSlant.Upright)
-        {
-            style |= FontStyle.Italic;
-        }
-
-        return style;
+            SKFontStyleSlant.Italic => SvgFontSlope.Italic,
+            SKFontStyleSlant.Oblique => SvgFontSlope.Oblique,
+            _ => SvgFontSlope.Normal,
+        };
+        var cssWeight = weight == SKFontStyleWeight.Invisible ? 400f : Math.Clamp((float)(int)weight, 1f, 1000f);
+        return _fontRegistry.CreateFont(familyName, cssWeight, StretchPercent(width), slope, size, withInstance);
     }
 
-    private static float MeasureAdvance(string text, FontFamily family, FontStyle style, float textSize)
+    // The CSS font-stretch percentage of a width class
+    private static float StretchPercent(SKFontStyleWidth width) => width switch
     {
-        if (string.IsNullOrEmpty(text) || textSize <= 0f)
+        SKFontStyleWidth.UltraCondensed => 50f,
+        SKFontStyleWidth.ExtraCondensed => 62.5f,
+        SKFontStyleWidth.Condensed => 75f,
+        SKFontStyleWidth.SemiCondensed => 87.5f,
+        SKFontStyleWidth.SemiExpanded => 112.5f,
+        SKFontStyleWidth.Expanded => 125f,
+        SKFontStyleWidth.ExtraExpanded => 150f,
+        SKFontStyleWidth.UltraExpanded => 200f,
+        _ => 100f,
+    };
+
+    private static float MeasureAdvance(string text, Font font, float textSize)
+    {
+        if (string.IsNullOrEmpty(text) || textSize <= 0f || font is null)
         {
             return 0f;
         }
 
-        var options = CreateTextOptions(family.CreateFont(textSize, style));
+        var options = CreateTextOptions(font);
         return TextMeasurer.Measure(text, options).Width;
     }
 

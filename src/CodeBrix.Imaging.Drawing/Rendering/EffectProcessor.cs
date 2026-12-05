@@ -49,13 +49,16 @@ internal static class EffectProcessor
 
     //Replaces a premultiplied layer bitmap's content with the processed content (same size).
     //  `device` maps the layer's units to device pixels (layer transform, camera, calibration)
-    internal static SKBitmap ApplyToLayer(SKBitmap bitmap, DrawingEffects effects, Matrix3x2 device, Matrix3x2 sceneRotation)
+    //  `frame` adds the layer's frame operations and its transition pass (null: none); `effects`
+    //  may then be null (no blur, glow or shadow)
+    internal static SKBitmap ApplyToLayer(SKBitmap bitmap, DrawingEffects effects, Matrix3x2 device, Matrix3x2 sceneRotation,
+        LayerFrame frame = null)
     {
-        EffectSizes sizes = Measure(effects, device, sceneRotation);
+        EffectSizes sizes = effects == null ? new EffectSizes(1f, 0f, 0f) : Measure(effects, device, sceneRotation);
         var result = new SKBitmap(bitmap.Width, bitmap.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(result);
         canvas.Clear(SKColors.Transparent);
-        using SKBitmap processed = Apply(bitmap, effects, sizes, out int left, out int top);
+        using SKBitmap processed = Apply(bitmap, effects, sizes, out int left, out int top, frame);
         if (processed != null)
         {
             canvas.DrawBitmap(processed, SKRect.Create(left, top, processed.Width, processed.Height),
@@ -65,8 +68,11 @@ internal static class EffectProcessor
     }
 
     //The processed pixels of the region around the source's coverage, as a straight-alpha
-    //  bitmap placed at (left, top); null when the source is empty
-    internal static SKBitmap Apply(SKBitmap source, DrawingEffects effects, EffectSizes sizes, out int left, out int top)
+    //  bitmap placed at (left, top); null when the source is empty. `frame` (null: none) adds a
+    //  layer's frame operations after the blur and its transition pass after the composite;
+    //  `effects` may then be null
+    internal static SKBitmap Apply(SKBitmap source, DrawingEffects effects, EffectSizes sizes, out int left, out int top,
+        LayerFrame frame = null)
     {
         left = 0;
         top = 0;
@@ -86,24 +92,62 @@ internal static class EffectProcessor
                 if (y > maxY) { maxY = y; }
             }
         }
-        if (maxX < 0) { return null; }
+        if (maxX < 0 && (frame == null || !frame.FillsFrame)) { return null; }
 
+        bool hasBlur = effects != null && effects.HasBlur;
+        bool hasGlow = effects != null && effects.HasGlow;
+        bool hasShadow = effects != null && effects.HasShadow;
         float scale = sizes.RadiusScale;
-        float blurSigma = effects.BlurRadius * 0.5f * scale;
-        float shadowSigma = effects.ShadowBlurRadius * 0.5f * scale;
-        float glowSigma = effects.GlowRadius * 0.5f * scale;
+        float blurSigma = effects == null ? 0f : effects.BlurRadius * 0.5f * scale;
+        float shadowSigma = effects == null ? 0f : effects.ShadowBlurRadius * 0.5f * scale;
+        float glowSigma = effects == null ? 0f : effects.GlowRadius * 0.5f * scale;
         float offsetX = sizes.OffsetX, offsetY = sizes.OffsetY;
-        int reach = Reach(effects.HasBlur ? blurSigma : 0f);
+        int reach = Reach(hasBlur ? blurSigma : 0f);
         int outer = 0;
-        if (effects.HasGlow) { outer = Math.Max(outer, Reach(glowSigma)); }
-        if (effects.HasShadow)
+        if (hasGlow) { outer = Math.Max(outer, Reach(glowSigma)); }
+        if (hasShadow)
         {
             outer = Math.Max(outer, Reach(shadowSigma) + (int)Math.Ceiling(Math.Max(Math.Abs(offsetX), Math.Abs(offsetY))));
         }
+        if (frame != null) { outer = Math.Max(outer, Reach(frame.BloomSigma(hasGlow))); }
         reach += outer;
+        //A refraction reads its content up to its largest offset away (whole pixels)
+        LayerSurfacePass surface = frame?.Surface;
+        if (surface != null) { reach += surface.RefractionReach; }
 
-        int rx = Math.Max(0, minX - reach), ry = Math.Max(0, minY - reach);
-        int rr = Math.Min(width - 1, maxX + reach), rb = Math.Min(height - 1, maxY + reach);
+        int rx, ry, rr, rb;
+        if (maxX < 0)
+        {
+            rx = width;
+            ry = height;
+            rr = -1;
+            rb = -1;
+        }
+        else
+        {
+            rx = Math.Max(0, minX - reach);
+            ry = Math.Max(0, minY - reach);
+            rr = Math.Min(width - 1, maxX + reach);
+            rb = Math.Min(height - 1, maxY + reach);
+        }
+        if (maxX >= 0 && surface != null
+            && surface.TryGetReflectionRegion(minX, minY, maxX + 1, maxY + 1, out float mx0, out float my0, out float mx1, out float my1))
+        {
+            //A reflection shows the mirrored part of the content box (clipped to the bitmap)
+            rx = Math.Min(rx, (int)Math.Max(0.0, Math.Floor(mx0)));
+            ry = Math.Min(ry, (int)Math.Max(0.0, Math.Floor(my0)));
+            rr = Math.Max(rr, (int)Math.Min(width - 1.0, Math.Ceiling(mx1) - 1.0));
+            rb = Math.Max(rb, (int)Math.Min(height - 1.0, Math.Ceiling(my1) - 1.0));
+        }
+        if (frame != null && frame.FillsFrame)
+        {
+            //A fade through a colour shows the colour over the whole frame
+            rx = Math.Min(rx, Math.Max(0, (int)Math.Floor(frame.FrameLeft)));
+            ry = Math.Min(ry, Math.Max(0, (int)Math.Floor(frame.FrameTop)));
+            rr = Math.Max(rr, Math.Min(width - 1, (int)Math.Ceiling(frame.FrameLeft + frame.FrameWidth) - 1));
+            rb = Math.Max(rb, Math.Min(height - 1, (int)Math.Ceiling(frame.FrameTop + frame.FrameHeight) - 1));
+            if (rr < rx || rb < ry) { return null; }
+        }
         int rw = rr - rx + 1, rh = rb - ry + 1;
         var region = new byte[rw * rh * 4];
         for (int y = 0; y < rh; y++)
@@ -112,24 +156,25 @@ internal static class EffectProcessor
         }
 
         DrawingPlaneImage content = DrawingPlaneImage.FromRgba(region, rw, rh);
-        if (effects.HasBlur) { content.GaussianBlur(blurSigma); }
+        if (hasBlur) { content.GaussianBlur(blurSigma); }
+        frame?.ApplyToContent(content, rx, ry, hasGlow);
 
         DrawingPlaneImage result;
-        if (!effects.HasShadow && !effects.HasGlow)
+        if (!hasShadow && !hasGlow)
         {
             result = content;
         }
         else
         {
             result = new DrawingPlaneImage(rw, rh);
-            if (effects.HasShadow)
+            if (hasShadow)
             {
                 DrawingPlane coverage = content.A.Clone();
                 if (shadowSigma > 0f) { coverage.GaussianBlur(shadowSigma); }
                 DrawingPlane shifted = Shift(coverage, offsetX, offsetY);
                 result.CompositeOver(Colored(effects.ShadowColor, shifted));
             }
-            if (effects.HasGlow)
+            if (hasGlow)
             {
                 DrawingPlane coverage = content.A.Clone();
                 coverage.GaussianBlur(glowSigma);
@@ -138,6 +183,7 @@ internal static class EffectProcessor
             }
             result.CompositeOver(content);
         }
+        frame?.ApplyTransition(result, rx, ry);
 
         left = rx;
         top = ry;

@@ -19,13 +19,12 @@ AGENT-README FILES (consumer documentation, one per NuGet package)
   AGENT-README-SKIA.txt
       CodeBrix.Imaging.Drawing.ApacheLicenseForever — stroke-based drawing,
       painting and highlighting on SkiaSharp canvases, with calibrated
-      resolution-independent strokes, layers, geometric primitives and
-      PNG/JPEG export.
+      resolution-independent strokes, layers, geometric primitives,
+      PNG/JPEG export, and an SVG renderer.
   AGENT-README-NOSKIA.txt
       CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever (the companion
-      package) — the same drawing-session API with zero
-      native dependencies, plus a fully managed drawing engine and a managed
-      SVG renderer.
+      package) — the same drawing-session and SVG API with zero native
+      dependencies, plus a fully managed drawing engine.
 
 MAINTAINER AND EXTRAS
 ---------------------
@@ -45,4 +44,5 @@ GENERAL
       What came from where, and under which licences. Ships inside both
       packages.
   src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt
-      The notices carried forward with the vendored SVG scene compiler.
+      The notices carried forward with the vendored SVG scene compiler (one
+      copy, compiled into the SVG assemblies of both packages).

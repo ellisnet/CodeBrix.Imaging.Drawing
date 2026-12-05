@@ -11,7 +11,7 @@ namespace CodeBrix.Imaging.Drawing.Rendering;
 
 /// <summary>
 /// Draws elements onto a canvas that is already mapped to CALIBRATED drawing units, honoring
-/// each element's transform, opacity, time window, effects and (for groups) mask, and descending
+/// each element's transform, opacity, blend mode, time window, effects and (for groups) mask, and descending
 /// into groups and animated shapes. This is the path for anything the animation model adds;
 /// plain elements on untransformed layers keep the renderer's original drawing code, so their
 /// pixels never change.
@@ -26,8 +26,26 @@ internal static class ElementPainter
         if (time.HasValue && !element.IsVisibleAt(time.Value)) { return; }
         byte alpha = DrawingRenderer.ScaleAlpha(255, element.Opacity);
         if (alpha == 0) { return; }
+        //A surface finish's height pass counts the element's opacity (no effect without one)
+        using HeightSink.Scope heightOpacity = HeightSink.EnterOpacity(alpha / 255f);
 
-        if (context != null && element.HasEffects)
+        if (element.IsBlended)
+        {
+            //A blend mode: the element drawn whole (content, then effects) at full opacity into
+            //  one layer, put down in its mode at its opacity
+            using SKPaint blendPaint = BlendModes.CreateCompositePaint(alpha, element.BlendMode);
+            canvas.SaveLayer(blendPaint);
+            DrawUnblended(canvas, element, inheritedColor, time, context, 255);
+            canvas.Restore();
+            return;
+        }
+        DrawUnblended(canvas, element, inheritedColor, time, context, alpha);
+    }
+
+    private static void DrawUnblended(SKCanvas canvas, DrawingElement element, SKColor inheritedColor, double? time,
+        PaintContext context, byte alpha)
+    {
+        if (context != null && element.HasEffects && !SceneLook.EffectsOff)
         {
             //Content (and a group's mask) first, offscreen; then the effects; then the opacity
             EffectProcessor.DrawThrough(canvas, context, element.Effects, alpha, element.Transform.ToMatrix(),
@@ -63,7 +81,7 @@ internal static class ElementPainter
         switch (element)
         {
             case Stroke stroke:
-                DrawStroke(canvas, stroke, inheritedColor);
+                LookPainter.DrawStroke(canvas, stroke, inheritedColor);
                 break;
             case AnimatedShape animated:
                 DrawingShape current = animated.Current;
@@ -72,11 +90,9 @@ internal static class ElementPainter
             case DrawingGroup group:
                 DrawGroupChildren(canvas, group, group.ColorValue ?? inheritedColor, time, context);
                 break;
-            case SpriteShape sprite:
-                sprite.DrawAt(canvas, time ?? 0.0);
-                break;
             case DrawingShape shape:
-                shape.Draw(canvas, shape.ColorValue ?? inheritedColor);
+                //As authored without a look (a sprite draws its frame for the time)
+                LookPainter.DrawShape(canvas, shape, shape.ColorValue ?? inheritedColor, time ?? 0.0);
                 break;
         }
 

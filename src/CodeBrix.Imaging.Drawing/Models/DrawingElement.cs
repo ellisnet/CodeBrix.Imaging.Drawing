@@ -30,6 +30,7 @@ public abstract class DrawingElement
     private long _stamp;
     private bool _isDynamic;
     private DrawingEffects _effects;
+    private SessionBlendMode _blendMode = SessionBlendMode.Normal;
 
     /// <summary>
     /// Marks this element as one that matters for a safe-area check: when <c>true</c>,
@@ -130,6 +131,29 @@ public abstract class DrawingElement
         }
     }
 
+    /// <summary>
+    /// How the element combines with what was drawn before it on its layer (the layer's earlier
+    /// elements; a group's earlier children for an element in a group);
+    /// <see cref="SessionBlendMode.Normal"/> (the default) draws it exactly as before. Any other
+    /// mode draws the element whole - its content, then its <see cref="Effects"/> - into one
+    /// offscreen layer that is put down in that mode at the element's <see cref="Opacity"/>. Every
+    /// layer is composited on its own, so an element never blends with OTHER layers; give the
+    /// layer a <c>DrawingLayer.BlendMode</c> for that. Setting a mode other than Normal makes the
+    /// element dynamic.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when set to a value that is not defined.</exception>
+    public SessionBlendMode BlendMode
+    {
+        get => _blendMode;
+        set
+        {
+            if (!Enum.IsDefined(value)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value == _blendMode) { return; }
+            _blendMode = value;
+            MarkChanged();
+        }
+    }
+
     private protected DrawingElement()
     {
         //Only Stroke and DrawingShape derive directly from this type; custom element
@@ -182,6 +206,9 @@ public abstract class DrawingElement
     //True when the element has effects that change its pixels
     internal bool HasEffects => _effects != null && !_effects.IsEmpty;
 
+    //True when the element is put down in a blend mode of its own
+    internal bool IsBlended => _blendMode != SessionBlendMode.Normal;
+
     //True once anything beyond a plain, always-present mark has been asked of the element
     //  (a transform, an opacity, a time window - or the element is a group or animated shape).
     //  It never resets, so renderers may treat a non-dynamic element as unchanging
@@ -193,6 +220,12 @@ public abstract class DrawingElement
     //The state a renderer's cache compares at a given time; groups and animated shapes fold
     //  in what they contain
     internal virtual long GetRenderStamp(double time) => _stamp;
+
+    //Told the session's time whenever it is set (dynamic elements only), for elements whose
+    //  queries follow the session's clock (an SVG document's own animation, a Lottie animation)
+    internal virtual void OnSessionTime(double seconds)
+    {
+    }
 
     //Folds one more value into a running 64-bit state hash (a SplitMix64-style finalizer over
     //  both), for elements whose render state is made of other elements' states

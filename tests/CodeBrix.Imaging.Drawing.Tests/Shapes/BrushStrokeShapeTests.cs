@@ -1,8 +1,10 @@
 using System;
+using CodeBrix.Imaging.Drawing.Animation;
 using CodeBrix.Imaging.Drawing.Fills;
 using CodeBrix.Imaging.Drawing.Models;
 using CodeBrix.Imaging.Drawing.Paths;
 using CodeBrix.Imaging.Drawing.Shapes;
+using CodeBrix.Imaging.Drawing.Tests.TestSupport;
 using SilverAssertions;
 using Xunit;
 
@@ -180,5 +182,107 @@ public class BrushStrokeShapeTests
         stroke.Bend.Should().Be(0.1f);
         stroke.Angle.Should().Be(57f);
         stroke.Color.Should().Be(Color.Blue);
+    }
+
+    [Fact]
+    public void Progress_is_1_by_default_and_draws_the_whole_outline()
+    {
+        //Arrange
+        var stroke = new BrushStrokeShape(50, 20, 20, 10, 30f, 0.05f);
+
+        //Assert
+        stroke.Progress.Should().Be(1f);
+        stroke.GetDrawnPoints().Should().Equal(stroke.GetPoints());
+        stroke.IsDynamic.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Progress_cuts_the_outline_straight_across_at_the_head()
+    {
+        //Arrange - along +x from x 40 to x 60: half painted is cut at x 50
+        var stroke = new BrushStrokeShape(50, 20, 20, 10, 0f);
+
+        //Act
+        stroke.Progress = 0.5f;
+        PointF[] drawn = stroke.GetDrawnPoints();
+
+        //Assert - the first tip, the side points before the cut, the two cut points, back along the other side
+        drawn[0].Should().Be(new PointF(40, 20));
+        drawn.Length.Should().Be((2 * 8) + 1);
+        drawn[8].Should().Be(new PointF(50, 25));
+        drawn[9].Should().Be(new PointF(50, 15));
+        stroke.GetBounds().Should().Be(new RectangleF(40, 15, 10, 10));
+        stroke.GetAxes().Value.Length.Should().Be(20f);
+        stroke.IsDynamic.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Progress_0_paints_nothing_and_keeps_a_point_at_the_first_tip()
+    {
+        //Arrange
+        var stroke = new BrushStrokeShape(50, 20, 20, 10, 0f);
+
+        //Act
+        stroke.Progress = 0f;
+
+        //Assert
+        stroke.GetDrawnPoints().Should().BeEmpty();
+        stroke.GetOutline().IsEmpty.Should().BeTrue();
+        stroke.GetCoverageAreas(0.25f).Count.Should().Be(0);
+        stroke.GetBounds().Should().Be(new RectangleF(40, 20, 0, 0));
+    }
+
+    [Fact]
+    public void Progress_back_at_1_is_the_whole_stroke_again()
+    {
+        //Arrange
+        var stroke = new BrushStrokeShape(50, 20, 20, 10, 33f, 0.1f, 3f);
+        PointF[] whole = stroke.GetPoints();
+        RectangleF? bounds = stroke.GetBounds();
+
+        //Act
+        stroke.Progress = 0.3f;
+        stroke.Progress = 1f;
+
+        //Assert
+        stroke.GetDrawnPoints().Should().Equal(whole);
+        stroke.GetBounds().Should().Be(bounds);
+    }
+
+    [Fact]
+    public void Progress_rejects_values_outside_0_to_1()
+    {
+        //Arrange
+        var stroke = new BrushStrokeShape(50, 20, 20, 10, 0f);
+
+        //Act
+        Action nan = () => stroke.Progress = Single.NaN;
+        Action high = () => stroke.Progress = 1.5f;
+
+        //Assert
+        nan.Should().Throw<ArgumentOutOfRangeException>();
+        high.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public void Progress_binds_as_a_float_track_and_paints_the_stroke_on()
+    {
+        //Arrange
+        using var session = new DrawingSession(new DrawingSessionOptions { CalibrationSize = new Size(100, 100), LayerOpacity = 255, BackgroundFillColor = Color.Black });
+        session.AddLayer("Paint", Color.White);
+        BrushStrokeShape stroke = session.DrawBrushStroke(50, 50, 80, 20, 0f);
+        session.Animations.Bind(stroke, AnimatedProperty.Progress, new FloatTrack { { 0, 0f }, { 1, 1f } });
+
+        //Act
+        session.Time = 0.25;
+        byte[] early = session.ExportPixels(new Size(100, 100));
+        session.Time = 1;
+        byte[] whole = session.ExportPixels(new Size(100, 100));
+
+        //Assert - early, the head has passed x 30 but not x 70; at the end both are painted
+        stroke.Progress.Should().Be(1f);
+        TestAssets.PixelAt(early, 100, 25, 50).R.Should().BeGreaterThan(200);
+        TestAssets.PixelAt(early, 100, 70, 50).R.Should().Be(0);
+        TestAssets.PixelAt(whole, 100, 70, 50).R.Should().BeGreaterThan(200);
     }
 }

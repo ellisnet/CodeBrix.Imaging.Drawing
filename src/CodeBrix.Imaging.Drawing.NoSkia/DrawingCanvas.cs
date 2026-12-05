@@ -116,7 +116,7 @@ public sealed class DrawingCanvas : IDisposable
         if (state.LayerBitmap != null)
         {
             _layerTargets.Remove(state.LayerBitmap);
-            CompositeLayer(state.LayerBitmap, state.LayerPaint, state.LayerScale);
+            CompositeLayer(state.LayerBitmap, state.LayerPaint, state.LayerScale, state.Matrix);
             state.LayerBitmap.Dispose();
         }
     }
@@ -577,13 +577,13 @@ public sealed class DrawingCanvas : IDisposable
         _stack.Clear();
     }
 
-    private void CompositeLayer(DrawingBitmap layer, DrawingPaint paint, float deviceScale)
+    private void CompositeLayer(DrawingBitmap layer, DrawingPaint paint, float deviceScale, Matrix3x2 layerMatrix)
     {
         DrawingBitmap content = layer;
         DrawingBitmap filtered = null;
         if (paint?.ImageFilter != null)
         {
-            filtered = paint.ImageFilter.Apply(layer, deviceScale);
+            filtered = paint.ImageFilter.Apply(layer, deviceScale, layerMatrix);
             content = filtered;
         }
 

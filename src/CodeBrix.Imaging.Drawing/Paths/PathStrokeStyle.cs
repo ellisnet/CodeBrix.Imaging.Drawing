@@ -25,7 +25,27 @@ public sealed class PathStrokeStyle
     /// <exception cref="ArgumentException">Thrown when the dash pattern is empty, has a negative entry or sums to 0.</exception>
     public PathStrokeStyle(float width, PathStrokeCap cap = PathStrokeCap.Round, PathStrokeJoin join = PathStrokeJoin.Round,
         float miterLimit = 4f, IReadOnlyList<float> dashPattern = null, float dashOffset = 0f)
+        : this(width, cap, join, miterLimit, dashPattern, dashOffset, StrokeWidthMode.ScalesWithElement)
     {
+    }
+
+    /// <summary>
+    /// Creates a stroke style whose width responds to the element's scaling as
+    /// <paramref name="widthMode"/> says (see <see cref="WidthMode"/>).
+    /// </summary>
+    /// <param name="width">The stroke width; must be positive. Calibrated units of the element, the drawing or output pixels, by <paramref name="widthMode"/>.</param>
+    /// <param name="cap">The end caps.</param>
+    /// <param name="join">The corner joins.</param>
+    /// <param name="miterLimit">How far a miter join may reach, as a multiple of half the width, before it is cut to a bevel; at least 1.</param>
+    /// <param name="dashPattern">Alternating dash and gap lengths (in the same units as the width, starting with a dash); <c>null</c> for a solid stroke.</param>
+    /// <param name="dashOffset">How far into the pattern each contour starts, in the same units as the width.</param>
+    /// <param name="widthMode">Whether the width scales with the element (the default of the other constructor), stays fixed in drawing units, or is in output pixels.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the width is not positive, the miter limit is below 1, a value is not finite, or <paramref name="widthMode"/> is not defined.</exception>
+    /// <exception cref="ArgumentException">Thrown when the dash pattern is empty, has a negative entry or sums to 0.</exception>
+    public PathStrokeStyle(float width, PathStrokeCap cap, PathStrokeJoin join, float miterLimit, IReadOnlyList<float> dashPattern,
+        float dashOffset, StrokeWidthMode widthMode)
+    {
+        if (!Enum.IsDefined(widthMode)) { throw new ArgumentOutOfRangeException(nameof(widthMode)); }
         if (!Single.IsFinite(width) || width <= 0f) { throw new ArgumentOutOfRangeException(nameof(width)); }
         if (!Single.IsFinite(miterLimit) || miterLimit < 1f) { throw new ArgumentOutOfRangeException(nameof(miterLimit)); }
         if (!Single.IsFinite(dashOffset)) { throw new ArgumentOutOfRangeException(nameof(dashOffset)); }
@@ -40,6 +60,7 @@ public sealed class PathStrokeStyle
         Join = join;
         MiterLimit = miterLimit;
         DashOffset = dashOffset;
+        WidthMode = widthMode;
     }
 
     /// <summary>The stroke width, calibrated units.</summary>
@@ -57,6 +78,23 @@ public sealed class PathStrokeStyle
     /// <summary>How far into the dash pattern each contour starts, calibrated units.</summary>
     public float DashOffset { get; }
 
+    /// <summary>
+    /// How the width (and the dash pattern and offset) respond to the scaling of the element:
+    /// <see cref="StrokeWidthMode.ScalesWithElement"/> (the default - what strokes always did),
+    /// <see cref="StrokeWidthMode.Fixed"/> (in the drawing's calibrated units, under the camera but
+    /// not the element's, its groups' or its layer's transforms) or
+    /// <see cref="StrokeWidthMode.OutputPixels"/> (pixels of the rendered frame). It applies to
+    /// <see cref="CodeBrix.Imaging.Drawing.Shapes.PathShape"/> strokes and
+    /// <see cref="CodeBrix.Imaging.Drawing.Shapes.TextBlockShape"/> outlines as they are drawn;
+    /// geometry made from the style (<see cref="PathGeometry.ToStrokeOutline(PathStrokeStyle, float)"/>,
+    /// coverage areas, hard-edged masks, ownership maps, bounds) measures the width in the
+    /// element's own units whatever the mode.
+    /// </summary>
+    public StrokeWidthMode WidthMode { get; }
+
+    /// <summary>Indicates whether the width is anything but <see cref="StrokeWidthMode.ScalesWithElement"/>.</summary>
+    public bool IsFixedWidth => WidthMode != StrokeWidthMode.ScalesWithElement;
+
     /// <summary>Indicates whether the stroke is dashed.</summary>
     public bool IsDashed => _dashPattern != null;
 
@@ -67,12 +105,18 @@ public sealed class PathStrokeStyle
     /// <summary>The same style with another width.</summary>
     /// <param name="width">The new width.</param>
     /// <returns>A new style.</returns>
-    public PathStrokeStyle WithWidth(float width) => new PathStrokeStyle(width, Cap, Join, MiterLimit, _dashPattern, DashOffset);
+    public PathStrokeStyle WithWidth(float width) => new PathStrokeStyle(width, Cap, Join, MiterLimit, _dashPattern, DashOffset, WidthMode);
 
     /// <summary>The same style with another dash offset (for "marching" dashes).</summary>
     /// <param name="dashOffset">The new offset, calibrated units.</param>
     /// <returns>A new style.</returns>
-    public PathStrokeStyle WithDashOffset(float dashOffset) => new PathStrokeStyle(Width, Cap, Join, MiterLimit, _dashPattern, dashOffset);
+    public PathStrokeStyle WithDashOffset(float dashOffset) => new PathStrokeStyle(Width, Cap, Join, MiterLimit, _dashPattern, dashOffset, WidthMode);
+
+    /// <summary>The same style with another width mode (see <see cref="WidthMode"/>).</summary>
+    /// <param name="widthMode">The new mode.</param>
+    /// <returns>A new style.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="widthMode"/> is not defined.</exception>
+    public PathStrokeStyle WithWidthMode(StrokeWidthMode widthMode) => new PathStrokeStyle(Width, Cap, Join, MiterLimit, _dashPattern, DashOffset, widthMode);
 
     //How far beyond the geometry the stroke can reach, as a multiple of half the width
     internal float ReachFactor

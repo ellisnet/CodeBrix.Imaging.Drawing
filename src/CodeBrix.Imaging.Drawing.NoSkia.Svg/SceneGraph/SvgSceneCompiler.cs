@@ -409,6 +409,13 @@ internal static class SvgSceneCompiler
     {
         SvgSceneNode node = null;
 
+        // Backstop for any reference cycle no specific guard catches: give up on this subtree
+        // rather than let the stack overflow (which ends the process and cannot be caught).
+        if (!SvgSceneReferenceGuard.HasSufficientStack)
+        {
+            return null;
+        }
+
         if (TryCompileDirectElementNode(
                 element,
                 viewport,
@@ -1909,7 +1916,41 @@ internal static class SvgSceneCompiler
             out node);
     }
 
+    // A marker whose content (directly, or through other markers, use elements or patterns) is
+    // marked with the same marker is a reference cycle: the inner marker is not drawn.
+    //was previously: only HasRecursiveReference on one marker property guarded this, so a cycle
+    // that changes property (marker-start -> marker-end) or passes through a use element recursed
+    // until the stack overflowed and the process ended.
     private static bool TryCompileDirectMarkerNode(
+        SvgMarker svgMarker,
+        SvgVisualElement owner,
+        SKPoint referencePoint,
+        float angle,
+        SKRect viewport,
+        SKMatrix parentTotalTransform,
+        ISvgAssetLoader assetLoader,
+        DrawAttributes ignoreAttributes,
+        string compilationRootKey,
+        SvgSceneCompileContext compileContext,
+        out SvgSceneNode node)
+    {
+        node = null;
+        if (!SvgSceneReferenceGuard.TryEnter(svgMarker))
+        {
+            return false;
+        }
+
+        try
+        {
+            return TryCompileDirectMarkerNodeCore(svgMarker, owner, referencePoint, angle, viewport, parentTotalTransform, assetLoader, ignoreAttributes, compilationRootKey, compileContext, out node);
+        }
+        finally
+        {
+            SvgSceneReferenceGuard.Exit(svgMarker);
+        }
+    }
+
+    private static bool TryCompileDirectMarkerNodeCore(
         SvgMarker svgMarker,
         SvgVisualElement owner,
         SKPoint referencePoint,

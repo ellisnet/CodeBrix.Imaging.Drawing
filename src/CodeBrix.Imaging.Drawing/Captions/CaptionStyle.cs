@@ -8,7 +8,9 @@ namespace CodeBrix.Imaging.Drawing.Captions;
 /// <summary>
 /// How burned-in captions look and where they go. The defaults are a readable broadcast-style
 /// caption: white text about 4.5% of the frame's short side, centred, wrapped to 86% of the safe
-/// area's width, on a rounded translucent black box, sitting on the bottom edge of the safe area.
+/// area's width, on a rounded translucent black box, sitting on the bottom edge of the safe area
+/// (or, with <see cref="Placement"/> = <see cref="CaptionPlacement.Frame"/>, of the frame kept
+/// <see cref="Margin"/> from its edges).
 /// Sizes that scale with the text (padding, corner radius, outline width, cue spacing) are
 /// FRACTIONS OF THE TEXT SIZE. Mutable: a <see cref="CaptionPresenter"/> copies the style it is
 /// given, so change a style before creating the presenter.
@@ -67,6 +69,35 @@ public sealed class CaptionStyle
     /// <summary>The gap between the boxes of cues that show at the same time, as a fraction of the text size; 0.3 by default.</summary>
     public float CueSpacing { get; set; } = 0.3f;
 
+    /// <summary>
+    /// What a position measured against the safe area (the default <see cref="Position"/>) is
+    /// measured against: <see cref="CaptionPlacement.SafeArea"/> (the default) or
+    /// <see cref="CaptionPlacement.Frame"/> - the frame kept <see cref="Margin"/> from its edges,
+    /// which is where the WebPlatform renderer puts captions. The wrap width
+    /// (<see cref="MaxWidthFraction"/>) is measured in the same rectangle.
+    /// </summary>
+    public CaptionPlacement Placement { get; set; } = CaptionPlacement.SafeArea;
+
+    /// <summary>
+    /// How far the caption area is kept from the frame's edges with
+    /// <see cref="CaptionPlacement.Frame"/>, as a fraction of the text size; 1 (one text size) by
+    /// default. Not used with <see cref="CaptionPlacement.SafeArea"/>.
+    /// </summary>
+    public float Margin { get; set; } = 1f;
+
+    /// <summary>
+    /// Where the cues' glyphs come from (see <see cref="TextShapingMode"/>);
+    /// <see cref="TextShapingMode.WholeParagraph"/> by default.
+    /// <see cref="TextShapingMode.PerCluster"/> reproduces the caption text of earlier versions.
+    /// </summary>
+    public TextShapingMode Shaping { get; set; } = TextShapingMode.WholeParagraph;
+
+    /// <summary>
+    /// What is drawn for a character the caption font does not have (see
+    /// <see cref="MissingCharacterMode"/>); <see cref="MissingCharacterMode.FontDefault"/> by default.
+    /// </summary>
+    public MissingCharacterMode MissingCharacters { get; set; } = MissingCharacterMode.FontDefault;
+
     /// <summary>Creates an independent copy of the style.</summary>
     /// <returns>The copy.</returns>
     public CaptionStyle Clone() => (CaptionStyle)MemberwiseClone();
@@ -84,5 +115,9 @@ public sealed class CaptionStyle
         if (!(LineSpacing > 0f) || !Single.IsFinite(LineSpacing)) { throw new ArgumentOutOfRangeException(nameof(LineSpacing)); }
         if (MaxLines < 0) { throw new ArgumentOutOfRangeException(nameof(MaxLines)); }
         if (!(CueSpacing >= 0f) || !Single.IsFinite(CueSpacing)) { throw new ArgumentOutOfRangeException(nameof(CueSpacing)); }
+        if (!Enum.IsDefined(Placement)) { throw new ArgumentOutOfRangeException(nameof(Placement)); }
+        if (!(Margin >= 0f) || !Single.IsFinite(Margin)) { throw new ArgumentOutOfRangeException(nameof(Margin)); }
+        if (!Enum.IsDefined(Shaping)) { throw new ArgumentOutOfRangeException(nameof(Shaping)); }
+        if (!Enum.IsDefined(MissingCharacters)) { throw new ArgumentOutOfRangeException(nameof(MissingCharacters)); }
     }
 }

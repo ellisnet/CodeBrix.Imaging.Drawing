@@ -26,10 +26,12 @@ public sealed class TextLayoutResult
     private readonly TextLayoutOptions _options;
     private readonly TextPiece[][] _pieces = new TextPiece[3][];
     private PathGeometry _outline;
+    private readonly MissingCharacter[] _missing;
 
     internal TextLayoutResult(string text, TextRunDescriptor[] runs, TextLayoutOptions options, SizeF size,
-        TextLineMetrics[] lines, TextCluster[] clusters, int wordCount, bool isTruncated, int shownTextEnd)
+        TextLineMetrics[] lines, TextCluster[] clusters, int wordCount, bool isTruncated, int shownTextEnd, MissingCharacter[] missing)
     {
+        _missing = missing ?? Array.Empty<MissingCharacter>();
         Text = text;
         _runs = runs;
         _options = options;
@@ -57,6 +59,20 @@ public sealed class TextLayoutResult
 
     /// <summary>The laid-out text: every run's text, concatenated.</summary>
     public string Text { get; }
+
+    /// <summary>
+    /// The characters of the shown text whose run's font does not have them, in text order
+    /// (empty when the fonts have them all): <see cref="MissingCharacter.TextIndex"/> is the
+    /// character's index in <see cref="Text"/> - for a character of a trimmed line's ellipsis, the
+    /// index the ellipsis replaces text from. Reported whatever
+    /// <see cref="TextLayoutOptions.MissingCharacters"/> draws for them; characters cut off by
+    /// <see cref="TextLayoutOptions.MaxLines"/> or <see cref="TextLayoutOptions.MaxHeight"/> are not
+    /// reported.
+    /// </summary>
+    public IReadOnlyList<MissingCharacter> MissingCharacters => _missing;
+
+    /// <summary>Indicates whether any shown character is missing from its font.</summary>
+    public bool HasMissingCharacters => _missing.Length > 0;
 
     /// <summary>The runs the text came from, in order.</summary>
     public IReadOnlyList<TextRunDescriptor> Runs => _runs;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.Fills;
 using CodeBrix.Imaging.Drawing.Models;
 using CodeBrix.Imaging.Drawing.Paths;
+using CodeBrix.Imaging.Drawing.Rendering;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
 #else
@@ -293,32 +294,40 @@ public sealed class PathShape : DrawingShape
         }
         if (StrokeStyle != null)
         {
+            if (StrokeStyle.IsFixedWidth)
+            {
+                using SKPaint fixedPaint = CreateStrokePaint(color);
+                FixedWidthStroke.TryDraw(canvas, drawn.Trimmed, StrokeStyle, fixedPaint);
+                return;
+            }
             PathGeometry outline = drawn.Dashed;
             if (outline.IsEmpty) { return; }
             using SKPath strokePath = outline.ToBackendPath();
-            using var strokePaint = new SKPaint
-            {
-                Style = SKPaintStyle.Stroke,
-                Color = color,
-                StrokeWidth = StrokeStyle.Width,
-                StrokeCap = StrokeStyle.Cap switch
-                {
-                    PathStrokeCap.Butt => SKStrokeCap.Butt,
-                    PathStrokeCap.Square => SKStrokeCap.Square,
-                    _ => SKStrokeCap.Round,
-                },
-                StrokeJoin = StrokeStyle.Join switch
-                {
-                    PathStrokeJoin.Miter => SKStrokeJoin.Miter,
-                    PathStrokeJoin.Bevel => SKStrokeJoin.Bevel,
-                    _ => SKStrokeJoin.Round,
-                },
-                StrokeMiter = StrokeStyle.MiterLimit,
-                IsAntialias = true,
-            };
+            using SKPaint strokePaint = CreateStrokePaint(color);
             canvas.DrawPath(strokePath, strokePaint);
         }
     }
+
+    private SKPaint CreateStrokePaint(SKColor color) => new SKPaint
+    {
+        Style = SKPaintStyle.Stroke,
+        Color = color,
+        StrokeWidth = StrokeStyle.Width,
+        StrokeCap = StrokeStyle.Cap switch
+        {
+            PathStrokeCap.Butt => SKStrokeCap.Butt,
+            PathStrokeCap.Square => SKStrokeCap.Square,
+            _ => SKStrokeCap.Round,
+        },
+        StrokeJoin = StrokeStyle.Join switch
+        {
+            PathStrokeJoin.Miter => SKStrokeJoin.Miter,
+            PathStrokeJoin.Bevel => SKStrokeJoin.Bevel,
+            _ => SKStrokeJoin.Round,
+        },
+        StrokeMiter = StrokeStyle.MiterLimit,
+        IsAntialias = true,
+    };
 
     private void Changed()
     {

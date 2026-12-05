@@ -16,7 +16,11 @@ namespace CodeBrix.Imaging.Drawing.Text;
 /// with <see cref="TextLayoutOptions.MaxWidth"/>, wraps after spaces (not no-break spaces), after
 /// hyphens inside words, after a zero width space and between CJK ideographs; a word wider than
 /// the line is broken between characters. Spaces at a wrapped line's end hang past the width and
-/// do not count in it. Text is laid out left to right; right-to-left scripts are not reordered.
+/// do not count in it. Lines are laid out left to right; with the default
+/// <see cref="TextShapingMode.WholeParagraph"/> shaping a run whose first strong character is right
+/// to left is placed from right to left (see that mode for its rules and limits; there is no
+/// bidirectional reordering), with <see cref="TextShapingMode.PerCluster"/> every run is placed left
+/// to right.
 /// </para>
 /// </summary>
 public static class TextLayoutEngine
@@ -93,6 +97,8 @@ public static class TextLayoutEngine
         public bool IsEllipsis;
         public string EllipsisText;
         public float X;
+        public bool RightToLeft;
+        public TextShaping.PlacedGlyph[] Glyphs;
     }
 
     //A line while the block is being laid out: a range of items
@@ -198,6 +204,7 @@ public static class TextLayoutEngine
 
             var metrics = new TextLineMetrics[lines.Count];
             var clusters = new List<TextCluster>();
+            var missing = new List<MissingCharacter>();
             int words = 0;
             for (int l = 0; l < lines.Count; l++)
             {
@@ -220,14 +227,16 @@ public static class TextLayoutEngine
                         word = words - 1;
                     }
                     previousWasWord = !item.IsWhiteSpace;
-                    clusters.Add(MakeCluster(clusters.Count, item, l, word, top, line.Height, baseline));
+                    clusters.Add(MakeCluster(clusters.Count, item, l, word, top, line.Height, baseline, missing));
                 }
                 metrics[l] = new TextLineMetrics(l, line.TextStart, Math.Max(0, line.TextEnd - line.TextStart), top, line.Height,
                     baselineOffset, left, line.Width, line.Ascent, line.Descent, firstCluster, clusters.Count - firstCluster, line.EndsParagraph);
                 top += line.Height;
             }
 
-            return new TextLayoutResult(_text, _runs, _options, new SizeF(boxWidth, boxHeight), metrics, clusters.ToArray(), words, truncated, shownEnd);
+            missing.Sort((a, b) => a.TextIndex.CompareTo(b.TextIndex));
+            return new TextLayoutResult(_text, _runs, _options, new SizeF(boxWidth, boxHeight), metrics, clusters.ToArray(), words, truncated, shownEnd,
+                missing.ToArray());
         }
 
         //Splits the text into paragraphs, shapes each paragraph's runs and wraps them into lines
@@ -292,7 +301,15 @@ public static class TextLayoutEngine
                 int e = Math.Min(end, _runStarts[r + 1]);
                 if (e <= s) { continue; }
                 shaped.Clear();
-                TextShaping.Shape(_runFonts[r].Font, _text, s, e - s, _options.Kerning, shaped);
+                bool rightToLeft = false;
+                if (_options.Shaping == TextShapingMode.WholeParagraph)
+                {
+                    rightToLeft = TextShaping.ShapeWhole(_runFonts[r].Font, _text, s, e - s, _options.Kerning, shaped);
+                }
+                else
+                {
+                    TextShaping.Shape(_runFonts[r].Font, _text, s, e - s, _options.Kerning, shaped);
+                }
                 foreach (TextShaping.Cluster c in shaped)
                 {
                     items.Add(new Item
@@ -303,6 +320,8 @@ public static class TextLayoutEngine
                         IsWhiteSpace = c.IsWhiteSpace,
                         IsBreakingSpace = c.IsBreakingSpace,
                         Run = r,
+                        RightToLeft = rightToLeft,
+                        Glyphs = c.Glyphs,
                     });
                 }
             }
@@ -448,9 +467,18 @@ public static class TextLayoutEngine
             string ellipsis = _options.Ellipsis;
             var shaped = new List<TextShaping.Cluster>();
             float ellipsisAdvance = 0f;
+            TextShaping.PlacedGlyph[] ellipsisGlyphs = null;
             if (ellipsis.Length > 0)
             {
-                TextShaping.Shape(_runFonts[run].Font, ellipsis, 0, ellipsis.Length, _options.Kerning, shaped);
+                if (_options.Shaping == TextShapingMode.WholeParagraph)
+                {
+                    bool rightToLeft = TextShaping.ShapeWhole(_runFonts[run].Font, ellipsis, 0, ellipsis.Length, _options.Kerning, shaped);
+                    ellipsisGlyphs = JoinGlyphs(shaped, rightToLeft);
+                }
+                else
+                {
+                    TextShaping.Shape(_runFonts[run].Font, ellipsis, 0, ellipsis.Length, _options.Kerning, shaped);
+                }
                 foreach (TextShaping.Cluster c in shaped) { ellipsisAdvance += c.Advance; }
             }
 
@@ -489,8 +517,27 @@ public static class TextLayoutEngine
                     Run = run,
                     IsEllipsis = true,
                     EllipsisText = ellipsis,
+                    Glyphs = ellipsisGlyphs,
                 });
             }
+        }
+
+        //The glyphs of several whole-shaped clusters as one cluster's: each placed from the first
+        //  cluster's pen start, the clusters in drawing order
+        private static TextShaping.PlacedGlyph[] JoinGlyphs(List<TextShaping.Cluster> clusters, bool rightToLeft)
+        {
+            var glyphs = new List<TextShaping.PlacedGlyph>();
+            float pen = 0f;
+            for (int n = 0; n < clusters.Count; n++)
+            {
+                TextShaping.Cluster c = clusters[rightToLeft ? clusters.Count - 1 - n : n];
+                foreach (TextShaping.PlacedGlyph g in c.Glyphs)
+                {
+                    glyphs.Add(new TextShaping.PlacedGlyph { GlyphId = g.GlyphId, Dx = pen + g.Dx, Dy = g.Dy, CodePoint = g.CodePoint });
+                }
+                pen += c.Advance;
+            }
+            return glyphs.ToArray();
         }
 
         //Whether the first `count` items plus the ellipsis fit the width
@@ -549,19 +596,56 @@ public static class TextLayoutEngine
             while (first < items.Count && items[first].IsWhiteSpace) { first++; }
             int last = items.Count - 1;
             while (last >= 0 && items[last].IsWhiteSpace) { last--; }
-            float x = left;
-            for (int i = 0; i < items.Count; i++)
+            if (extra > 0f)
             {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    Item item = items[i];
+                    if (item.IsWhiteSpace && i > first && i < last)
+                    {
+                        item.Advance += extra;
+                        items[i] = item;
+                    }
+                }
+            }
+
+            //Text order, except that every stretch of right-to-left items before the line's
+            //  trailing spaces is placed in reverse (whole-paragraph shaping only sets the flag)
+            int[] visual = VisualOrder(items, last);
+            float x = left;
+            for (int n = 0; n < visual.Length; n++)
+            {
+                int i = visual[n];
                 Item item = items[i];
                 item.X = x;
-                if (extra > 0f && item.IsWhiteSpace && i > first && i < last) { item.Advance += extra; }
                 items[i] = item;
                 x += item.Advance;
-                if (i < items.Count - 1) { x += _runFonts[item.Run].Tracking; }
+                if (n < items.Count - 1) { x += _runFonts[item.Run].Tracking; }
             }
         }
 
-        private TextCluster MakeCluster(int index, Item item, int lineIndex, int wordIndex, float lineTop, float lineHeight, float baseline)
+        private static int[] VisualOrder(List<Item> items, int lastVisible)
+        {
+            var order = new int[items.Count];
+            for (int i = 0; i < order.Length; i++) { order[i] = i; }
+            int at = 0;
+            while (at <= lastVisible)
+            {
+                if (!items[at].RightToLeft)
+                {
+                    at++;
+                    continue;
+                }
+                int end = at;
+                while (end < lastVisible && items[end + 1].RightToLeft) { end++; }
+                Array.Reverse(order, at, end - at + 1);
+                at = end + 1;
+            }
+            return order;
+        }
+
+        private TextCluster MakeCluster(int index, Item item, int lineIndex, int wordIndex, float lineTop, float lineHeight, float baseline,
+            List<MissingCharacter> missing)
         {
             RunFont run = _runFonts[item.Run];
             string text = item.IsEllipsis ? item.EllipsisText : _text.Substring(item.Start, item.Length);
@@ -570,8 +654,32 @@ public static class TextLayoutEngine
             RectangleF? ink = null;
             if (!item.IsWhiteSpace && text.Length > 0)
             {
+                //The characters the font lacks (an ellipsis's at the index it replaces text from)
+                int before = missing.Count;
+                if (item.IsEllipsis)
+                {
+                    var found = new List<MissingCharacter>();
+                    MissingGlyphs.Find(run.Font, text, 0, text.Length, 0, found);
+                    foreach (MissingCharacter m in found) { missing.Add(new MissingCharacter(item.Start, m.Character)); }
+                }
+                else
+                {
+                    MissingGlyphs.Find(run.Font, _text, item.Start, item.Length, 0, missing);
+                }
                 var builder = new TextOutline.Builder();
-                TextShaping.Render(builder, run.Font, text, item.X, baseline - run.Ascent, _options.Kerning);
+                if (missing.Count > before && _options.MissingCharacters != MissingCharacterMode.FontDefault)
+                {
+                    builder.SetMissingMode(_options.MissingCharacters, run.Font, run.Size);
+                    builder.SetPen(item.X, baseline);
+                }
+                if (_options.Shaping == TextShapingMode.WholeParagraph)
+                {
+                    TextShaping.RenderGlyphs(builder, run.Font, item.Glyphs, item.X, baseline);
+                }
+                else
+                {
+                    TextShaping.Render(builder, run.Font, text, item.X, baseline - run.Ascent, _options.Kerning);
+                }
                 if (builder.Verbs.Count > 0)
                 {
                     verbs = builder.Verbs.ToArray();

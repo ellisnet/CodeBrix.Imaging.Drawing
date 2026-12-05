@@ -160,4 +160,70 @@ public class ParticlesShapeTests
         //Assert
         session.Layers[0].GetElements().Should().Contain(shape);
     }
+
+    //---- the edge mode ----
+
+    private static byte[] RenderFalloff(DrawingParticleSystem system, float softness)
+    {
+        using var session = new DrawingSession(new DrawingSessionOptions { LayerOpacity = 255 });
+        session.AddLayer("Particles", Color.Black);
+        session.DrawParticles(system, 1.0, softness, ParticleEdgeMode.Falloff);
+        return session.ExportPixels(new Size(200, 200), includeBackground: false);
+    }
+
+    [Fact]
+    public void The_edge_mode_is_the_gradient_by_default_and_draws_exactly_as_before()
+    {
+        //Arrange
+        DrawingParticleSystem system = StillDot(200f, 1f, Color.FromRgb(200, 60, 20));
+        using var session = new DrawingSession(new DrawingSessionOptions { LayerOpacity = 255 });
+        session.AddLayer("Particles", Color.Black);
+        session.DrawShape(new ParticlesShape(system, 1.0, 0.6f, ParticleEdgeMode.Gradient));
+
+        //Assert
+        new ParticlesShape(system, 1.0).EdgeMode.Should().Be(ParticleEdgeMode.Gradient);
+        session.ExportPixels(new Size(200, 200), includeBackground: false).Should().Equal(Render(system, 1.0, 0.6f));
+    }
+
+    [Fact]
+    public void A_falloff_dot_without_softness_is_a_solid_disc_with_a_one_pixel_rim()
+    {
+        //Arrange - radius 100 calibrated units = 20 output pixels, centred on pixel corner (100, 100)
+        DrawingParticleSystem system = StillDot(200f, 1f, Color.FromRgb(255, 0, 0));
+
+        //Act
+        byte[] frame = RenderFalloff(system, 0f);
+
+        //Assert
+        TestAssets.PixelAt(frame, 200, 100, 100).Should().Be(new Rgba32(255, 0, 0, 255));
+        TestAssets.PixelAt(frame, 200, 115, 100).Should().Be(new Rgba32(255, 0, 0, 255));
+        TestAssets.PixelAt(frame, 200, 119, 100).A.Should().BeInRange((byte)100, (byte)255);
+        TestAssets.PixelAt(frame, 200, 121, 100).A.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_falloff_dot_fades_linearly_from_its_hold_to_its_edge()
+    {
+        //Arrange - softness 1: the alpha is 1 - d (d the distance in radii)
+        DrawingParticleSystem system = StillDot(200f, 1f, Color.FromRgb(0, 0, 255));
+
+        //Act
+        byte[] frame = RenderFalloff(system, 1f);
+
+        //Assert - pixel 110's centre is 10.5 of 20 pixels out: alpha 0.475
+        Rgba32 half = TestAssets.PixelAt(frame, 200, 110, 99);
+        Math.Abs(half.A - (0.475f * 255f)).Should().BeLessThanOrEqualTo(3f);
+        half.B.Should().Be(255);
+        TestAssets.PixelAt(frame, 200, 100, 100).A.Should().BeGreaterThan(240);
+    }
+
+    [Fact]
+    public void An_undefined_edge_mode_is_rejected()
+    {
+        //Act
+        Action undefined = () => _ = new ParticlesShape(StillDot(10f, 1f, Color.White), 0, 1f, (ParticleEdgeMode)7);
+
+        //Assert
+        undefined.Should().Throw<ArgumentOutOfRangeException>();
+    }
 }

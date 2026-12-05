@@ -94,7 +94,7 @@ public class DrawingPictureConverterTests
 
     private static SKPicture CompileShimPicture(string sampleName, out NoSkiaModel model)
     {
-        var fonts = new NoSkiaFontRegistry();
+        var fonts = new SvgFontRegistry();
         fonts.RegisterFont(SvgTestAssets.TestFontPath);
         var assetLoader = new ImagingSvgAssetLoader(fonts);
 

@@ -180,4 +180,60 @@ public class GradientFillTests
         stops[1].Position.Should().Be(0.4f);
         fill.Spread.Should().Be(GradientSpread.Pad);
     }
+
+    [Fact]
+    public void Gradient_fills_mix_in_srgb_by_default_and_carry_their_interpolation()
+    {
+        //Arrange
+        var linear = new LinearGradientFill(new PointF(0, 0), new PointF(1000, 0), Color.Blue, Color.Yellow);
+        var radial = new RadialGradientFill(new PointF(500, 500), 400, Color.Blue, Color.Yellow);
+
+        //Act
+        LinearGradientFill oklab = linear.WithInterpolation(ColorInterpolation.Oklab);
+        RadialGradientFill oklch = radial.WithInterpolation(ColorInterpolation.Oklch);
+
+        //Assert
+        linear.Interpolation.Should().Be(ColorInterpolation.Srgb);
+        radial.Interpolation.Should().Be(ColorInterpolation.Srgb);
+        oklab.Interpolation.Should().Be(ColorInterpolation.Oklab);
+        oklch.Interpolation.Should().Be(ColorInterpolation.Oklch);
+        oklab.Start.Should().Be(linear.Start);
+        oklab.GetStops().Should().Equal(linear.GetStops());
+        linear.GetPositions().Length.Should().Be(2);
+        oklab.GetPositions().Length.Should().Be(GradientFill.SegmentPieces + 1);
+    }
+
+    [Fact]
+    public void An_oklab_gradient_paints_the_oklab_mix_and_srgb_paints_as_before()
+    {
+        //Arrange
+        var srgb = new LinearGradientFill(new PointF(0, 0), new PointF(1000, 0), Color.Blue, Color.Yellow);
+        LinearGradientFill oklab = srgb.WithInterpolation(ColorInterpolation.Oklab);
+
+        //Act
+        byte[] plain = RenderShape(new RectangleShape(0, 0, 1000, 1000, srgb));
+        byte[] chosen = RenderShape(new RectangleShape(0, 0, 1000, 1000, srgb.WithInterpolation(ColorInterpolation.Srgb)));
+        byte[] perceptual = RenderShape(new RectangleShape(0, 0, 1000, 1000, oklab));
+
+        //Assert - the pixel at 0.505 of the way is the Oklab mix there; Srgb chosen explicitly is the default
+        chosen.Should().Equal(plain);
+        Rgba32 expected = ColorMix.Mix(Color.Blue, Color.Yellow, 0.505f, ColorInterpolation.Oklab).ToPixel<Rgba32>();
+        ShouldBeNear(TestAssets.PixelAt(perceptual, 100, 50, 50), expected, 3);
+        ShouldBeNear(TestAssets.PixelAt(plain, 100, 50, 50), new Rgba32(126, 126, 129, 255), 4);
+    }
+
+    [Fact]
+    public void A_hard_stop_stays_a_jump_in_another_space()
+    {
+        //Arrange - red to the middle, then a jump to blue
+        var stops = new[] { new ColorStop(0f, Color.Red), new ColorStop(0.5f, Color.Red), new ColorStop(0.5f, Color.Blue), new ColorStop(1f, Color.Blue) };
+        var fill = new LinearGradientFill(new PointF(0, 0), new PointF(1000, 0), stops).WithInterpolation(ColorInterpolation.Oklch);
+
+        //Act
+        byte[] pixels = RenderShape(new RectangleShape(0, 0, 1000, 1000, fill));
+
+        //Assert
+        ShouldBeNear(TestAssets.PixelAt(pixels, 100, 45, 50), new Rgba32(255, 0, 0, 255), 1);
+        ShouldBeNear(TestAssets.PixelAt(pixels, 100, 55, 50), new Rgba32(0, 0, 255, 255), 1);
+    }
 }
