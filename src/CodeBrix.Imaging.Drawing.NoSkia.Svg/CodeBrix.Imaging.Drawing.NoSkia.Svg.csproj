@@ -28,7 +28,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.291.905" />
+    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.340.461" />
   </ItemGroup>
 
   <ItemGroup>
