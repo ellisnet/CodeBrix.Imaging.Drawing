@@ -49,7 +49,7 @@
 
   <ItemGroup>
     <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.340.453" />
-    <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.290.843" />
+    <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
   </ItemGroup>
 
   <!--
