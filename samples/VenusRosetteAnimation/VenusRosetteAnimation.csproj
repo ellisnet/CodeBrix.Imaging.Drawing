@@ -16,12 +16,12 @@
     The SkiaSharp native assets match the SkiaSharp version CodeBrix.Imaging.Drawing depends on.
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.Imaging.Drawing.ApacheLicenseForever" Version="1.0.323.291" />
-    <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.275.85" />
+    <PackageReference Include="CodeBrix.Imaging.Drawing.ApacheLicenseForever" Version="1.0.341.130" />
+    <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.341.256" />
     <PackageReference Include="CodeBrix.VideoProcessing.MitLicenseForever" Version="1.0.312.59" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.153.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.153.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
   </ItemGroup>
 
   <!-- The bundled Roboto font (SIL OFL 1.1, see assets/Fonts/OFL.txt): text never comes from a system font. -->

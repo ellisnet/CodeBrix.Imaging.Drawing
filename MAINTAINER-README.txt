@@ -451,19 +451,6 @@ BUILDING
   library changes in one, restore it with an extra --source pointing at a
   local folder holding this build's .nupkg files - never add that path or a
   nuget.config to the repository.
-- TEMPORARY LOCAL-FEED BLOCKS: while a dependency is unpublished, a project
-  may carry a PropertyGroup marked "TEMPORARY: local feed" that adds a local
-  folder as a restore source (RestoreAdditionalProjectSources, only when the
-  folder exists - the path is written with $(HOME), never a user name). The
-  library and test projects use one for an unpublished CodeBrix.Imaging; the
-  AnimationDemoApp sample's two projects use one for unpublished builds of
-  this repository's own two packages (packed by the two packaging projects
-  and copied into that folder). To revert after publishing: pin the
-  published versions (CodeBrix.Imaging.ApacheLicenseForever in
-  src/CodeBrix.Imaging.Drawing, src/CodeBrix.Imaging.Drawing.NoSkia and the
-  two packaging projects; the two drawing packages in the sample's two
-  projects) and delete every block (grep for "TEMPORARY: local feed"); the
-  SVG and test projects carry a block but no pin of their own.
 - PENDING SVGPARSE REPLACEMENTS: two reflection workarounds stand in for
   public CodeBrix.SvgParse API that exists in that library's source but is
   not yet in the pinned (published) package. Once a CodeBrix.SvgParse with it

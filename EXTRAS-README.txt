@@ -347,15 +347,10 @@ repositories; assets/Svg and assets/Lottie are copies of documents written
 for this repository's tests (tests/SvgAssets/Additions, tests/SvgAssets/
 Filters as filter-*.svg, tests/LottieAssets) - original content of this
 repository. Pictures are drawn in code.
-PACKAGES: the sample pins the drawing packages it consumes. While the
-features its later scenes use are unpublished, both of its projects pin
-locally packed versions and carry a block marked "TEMPORARY: local feed"
-that adds the local folder those packages were packed into as a restore
-source (only when the folder exists). To go back to nuget.org once the
-packages are published: pin the published version of
+PACKAGES: the sample pins the drawing packages it consumes from nuget.org:
 CodeBrix.Imaging.Drawing.ApacheLicenseForever (AnimationDemoApp.csproj)
 and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
-(AnimationDemoApp.NoSkia.csproj) and delete the two TEMPORARY blocks.
+(AnimationDemoApp.NoSkia.csproj).
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================
