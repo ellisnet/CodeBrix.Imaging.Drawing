@@ -26,7 +26,7 @@ public class SessionParityTests
         return (export(skiaAdapter), export(noSkiaAdapter));
     }
 
-    private static byte[] CreateBackgroundPng(int width, int height)
+    internal static byte[] CreateBackgroundPng(int width, int height)
     {
         using var image = new Image<Rgba32>(width, height);
         for (int y = 0; y < height; y++)
@@ -50,7 +50,7 @@ public class SessionParityTests
         return stream.ToArray();
     }
 
-    private static void BuildHighlighterScenario(ISessionAdapter session)
+    internal static void BuildHighlighterScenario(ISessionAdapter session)
     {
         session.AddLayer("Pain", Color.FromRgb(255, 30, 230));
         session.AddLayer("Numbness", Color.FromRgb(30, 128, 204));
@@ -66,7 +66,7 @@ public class SessionParityTests
         session.StrokeThrough(new (float, float)[] { (0.1f, 0.8f), (0.4f, 0.6f), (0.8f, 0.85f), (0.9f, 0.6f) });
     }
 
-    private static void BuildShapeCatalogScenario(ISessionAdapter session)
+    internal static void BuildShapeCatalogScenario(ISessionAdapter session)
     {
         session.AddLayer("Shapes", Color.FromRgb(200, 30, 30));
         session.SetLayerOpacity(255);

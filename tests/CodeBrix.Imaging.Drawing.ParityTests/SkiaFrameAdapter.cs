@@ -43,7 +43,11 @@ internal sealed class SkiaFrameAdapter : IFrameAdapter
     }
 
     /// <inheritdoc />
+#if GRAPHICSCORE
+    public string BackendName => "GraphicsCore";
+#else
     public string BackendName => "SkiaSharp";
+#endif
 
     /// <inheritdoc />
     public void AddLayer(string name, Color color) => _session.ActiveLayer = _session.AddLayer(name, color);

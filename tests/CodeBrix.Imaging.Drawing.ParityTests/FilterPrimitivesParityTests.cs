@@ -8,9 +8,13 @@ using System.Linq;
 using System.Numerics;
 using CodeBrix.Imaging;
 using CodeBrix.Imaging.Drawing.TestSupport;
+#if !GRAPHICSCORE
 using CodeBrix.SkiaSvg;
+#endif
 using SilverAssertions;
+#if !GRAPHICSCORE
 using SkiaSharp;
+#endif
 using Xunit;
 using NPl = noskia::CodeBrix.Imaging.Drawing.Planes;
 using NSession = noskia::CodeBrix.Imaging.Drawing.DrawingSession;
@@ -210,6 +214,10 @@ public class FilterPrimitivesParityTests
         ImageComparison.AssertSimilar(skiaPng, noSkiaPng, $"animated filter sample at {time} s (Skia flavour vs NoSkia flavour)");
     }
 
+#if !GRAPHICSCORE
+    //The CodeBrix.SkiaSvg reference stack is SkiaSharp-based; the GraphicsCore parity suite, which
+    //compiles this file with the GraphicsCore flavour in the skia seat, leaves these comparisons to
+    //this suite (they do not involve the skia seat).
     [Theory]
     [InlineData("tile")]
     [InlineData("morphology")]
@@ -252,4 +260,5 @@ public class FilterPrimitivesParityTests
         using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }
+#endif
 }

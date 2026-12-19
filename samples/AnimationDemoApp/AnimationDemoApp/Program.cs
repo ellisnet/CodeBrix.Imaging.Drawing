@@ -5,13 +5,13 @@ using System.IO;
 using System.Linq;
 using AnimationDemoApp.Demo;
 using AnimationDemoApp.Hosting;
-using AnimationDemoApp.NoSkia;
 
 namespace AnimationDemoApp;
 
 /// <summary>
 /// A tour of the CodeBrix.Imaging.Drawing animation features, scene by scene, drawn with CodeBrix.Imaging.Drawing
-/// and shown side by side with the same scenes drawn through CodeBrix.Imaging.Drawing.NoSkia. 1280x720.
+/// and shown side by side with the same scenes drawn through CodeBrix.Imaging.Drawing.NoSkia (and, on request,
+/// CodeBrix.Imaging.Drawing.GraphicsCore). 1280x720.
 /// <code>
 /// dotnet run                                   # live, in a window: Skia | NoSkia side by side (Tab switches view)
 /// dotnet run -- --stills 2,10,20               # frames at those times -> Output/stills (one per painter, plus a
@@ -21,12 +21,16 @@ namespace AnimationDemoApp;
 /// dotnet run -- --sequence 3,5,12             # numbered frames from 3 s to 5 s at 12 per second -> Output/sequence
 /// dotnet run -- --stills 2 --out FOLDER         # stills or a sequence into another folder
 /// dotnet run -- --engine skia                  # any of the above with chosen painters: a comma-separated list of
-///                                              #   skia and noskia (the default is skia,noskia)
+///                                              #   skia, noskia and graphicscore (the default is skia,noskia)
+/// dotnet run -- --engine skia,noskia,graphicscore   # all three side by side (live, stills and sequences)
 /// </code>
-/// THE TWO PAINTERS: <c>skia</c> is this application's own drawing, with CodeBrix.Imaging.Drawing. <c>noskia</c> is
-/// the same scene code built against the completely managed package: one application cannot reference both
-/// packages, so it runs as a second program (the AnimationDemoApp.NoSkia project) that this one starts and asks
-/// for frames - see <see cref="NoSkiaPainter" />. The scenes are listed in Shared/Demo/SceneCatalog.cs.
+/// THE THREE PAINTERS: <c>skia</c> is this application's own drawing, with CodeBrix.Imaging.Drawing. <c>noskia</c>
+/// is the same scene code built against the completely managed package, and <c>graphicscore</c> the same scene code
+/// built against CodeBrix.Imaging.Drawing.GraphicsCore (Linux x64): one application cannot reference two of the
+/// packages, so each runs as a program of its own (the AnimationDemoApp.NoSkia and AnimationDemoApp.GraphicsCore
+/// projects) that this one starts and asks for frames - see <see cref="ProcessPainter" />. The GraphicsCore program
+/// also has a live mode of its own, drawing straight onto the GPU (see its Program.cs). The scenes are listed in
+/// Shared/Demo/SceneCatalog.cs.
 /// </summary>
 internal static class Program
 {
@@ -42,15 +46,20 @@ internal static class Program
 
             string[] engines = (options.TryGetValue("engine", out string chosen) ? chosen.ToLowerInvariant() : "skia,noskia")
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (engines.Length == 0 || engines.Distinct().Count() != engines.Length || engines.Any(e => e is not ("skia" or "noskia")))
+            if (engines.Length == 0 || engines.Distinct().Count() != engines.Length || engines.Any(e => e is not ("skia" or "noskia" or "graphicscore")))
             {
-                throw new ArgumentException("--engine takes a comma-separated list of skia and noskia (the default is skia,noskia).");
+                throw new ArgumentException("--engine takes a comma-separated list of skia, noskia and graphicscore (the default is skia,noskia).");
             }
 
             foreach (string engine in engines)
             {
                 Console.WriteLine("Starting the " + engine + " painter ...");
-                painters.Add(engine == "noskia" ? new NoSkiaPainter(scenes) : new DemoFramePainter("skia", scenes));
+                painters.Add(engine switch
+                {
+                    "noskia" => new ProcessPainter("noskia", "AnimationDemoApp.NoSkia.dll", scenes),
+                    "graphicscore" => new ProcessPainter("graphicscore", "AnimationDemoApp.GraphicsCore.dll", scenes),
+                    _ => new DemoFramePainter("skia", scenes),
+                });
             }
 
             string output = options.TryGetValue("out", out string chosenFolder) && chosenFolder.Length > 0 ? chosenFolder : OutputFolder();

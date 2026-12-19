@@ -1,8 +1,10 @@
 <Solution>
   <!-- AnimationDemoApp.slnx
        The sample's own solution (it is deliberately NOT part of CodeBrix.Imaging.Drawing.slnx).
-       Both projects build the same scene code (Shared/): the application against the
-       CodeBrix.Imaging.Drawing package, the NoSkia project against CodeBrix.Imaging.Drawing.NoSkia. -->
+       All three projects build the same scene code (Shared/): the application against the
+       CodeBrix.Imaging.Drawing package, the NoSkia project against CodeBrix.Imaging.Drawing.NoSkia, and the
+       GraphicsCore project against CodeBrix.Imaging.Drawing.GraphicsCore (Linux x64). -->
   <Project Path="AnimationDemoApp/AnimationDemoApp.csproj" />
+  <Project Path="AnimationDemoApp.GraphicsCore/AnimationDemoApp.GraphicsCore.csproj" />
   <Project Path="AnimationDemoApp.NoSkia/AnimationDemoApp.NoSkia.csproj" />
 </Solution>

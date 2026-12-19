@@ -95,6 +95,13 @@ internal sealed class NoiseShapeScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     //One colour per owner, warm to cool along a ramp that slides with the time

@@ -28,12 +28,13 @@
   </ItemGroup>
 
   <!--
-    The NoSkia painter is a separate program (one application cannot reference both drawing packages). It is
-    built with this project - without referencing its assembly - and copied into a "noskia" folder beside this
-    application, which starts it from there.
+    The NoSkia and GraphicsCore painters are separate programs (one application cannot reference two of the drawing
+    packages). They are built with this project - without referencing their assemblies - and copied into "noskia"
+    and "graphicscore" folders beside this application, which starts them from there.
   -->
   <ItemGroup>
     <ProjectReference Include="..\AnimationDemoApp.NoSkia\AnimationDemoApp.NoSkia.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\AnimationDemoApp.GraphicsCore\AnimationDemoApp.GraphicsCore.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <Target Name="CopyNoSkiaPainter" AfterTargets="Build">
@@ -41,6 +42,13 @@
       <NoSkiaPainterFile Include="..\AnimationDemoApp.NoSkia\bin\$(Configuration)\$(TargetFramework)\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(NoSkiaPainterFile)" DestinationFiles="@(NoSkiaPainterFile->'$(OutDir)noskia\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyGraphicsCorePainter" AfterTargets="Build">
+    <ItemGroup>
+      <GraphicsCorePainterFile Include="..\AnimationDemoApp.GraphicsCore\bin\$(Configuration)\$(TargetFramework)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(GraphicsCorePainterFile)" DestinationFiles="@(GraphicsCorePainterFile->'$(OutDir)graphicscore\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

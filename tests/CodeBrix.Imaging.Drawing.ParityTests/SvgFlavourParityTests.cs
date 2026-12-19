@@ -487,7 +487,7 @@ $@"<svg xmlns=""http://www.w3.org/2000/svg"" xmlns:xlink=""http://www.w3.org/199
             string name = type.Name.Substring(0, type.Name.IndexOf('`'));
             return $"{name}<{String.Join(",", type.GetGenericArguments().Select(Neutral))}>";
         }
-        if (type.Namespace == "SkiaSharp" && type.Name.StartsWith("SK", StringComparison.Ordinal))
+        if (type.Namespace is "SkiaSharp" or "CodeBrix.GraphicsCore.Skia" && type.Name.StartsWith("SK", StringComparison.Ordinal))
         {
             return "Drawing" + type.Name.Substring(2);
         }

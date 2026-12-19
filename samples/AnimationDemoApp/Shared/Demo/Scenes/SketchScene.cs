@@ -70,6 +70,13 @@ internal sealed class SketchScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     //A house of straight lines and one round window, 220 x 280 from the corner

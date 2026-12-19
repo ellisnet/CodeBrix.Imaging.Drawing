@@ -8,15 +8,16 @@ namespace AnimationDemoApp.Demo;
 /// <summary>
 /// The demo's scenes drawn by whichever drawing package this build of the shared code references: the main
 /// application builds it against CodeBrix.Imaging.Drawing ("skia"), the NoSkia program against
-/// CodeBrix.Imaging.Drawing.NoSkia ("noskia"). A scene that the package cannot draw is replaced by a plain
-/// placeholder frame naming the package that can.
+/// CodeBrix.Imaging.Drawing.NoSkia ("noskia") and the GraphicsCore program against
+/// CodeBrix.Imaging.Drawing.GraphicsCore ("graphicscore"). A scene that the package cannot draw is replaced by a
+/// plain placeholder frame naming the package that can.
 /// </summary>
 internal sealed class DemoFramePainter : IFramePainter
 {
     private readonly SceneCatalog catalog;
 
     /// <summary>Creates the painter and its scenes.</summary>
-    /// <param name="name">Which drawing package this build of the code uses: "skia" or "noskia".</param>
+    /// <param name="name">Which drawing package this build of the code uses: "skia", "noskia" or "graphicscore".</param>
     /// <param name="only">The scenes to play (comma-separated short names); or null for all.</param>
     public DemoFramePainter(string name, string only = null)
     {
@@ -37,7 +38,7 @@ internal sealed class DemoFramePainter : IFramePainter
         DemoScene scene = catalog.Scenes[index];
         bool available = scene.Availability switch
         {
-            SceneAvailability.SkiaOnly => Name == "skia",
+            SceneAvailability.SkiaOnly => Name is "skia" or "graphicscore",
             SceneAvailability.NoSkiaOnly => Name == "noskia",
             _ => true,
         };
@@ -65,7 +66,7 @@ internal sealed class DemoFramePainter : IFramePainter
             Fonts = DemoFonts.Registry,
         });
         session.AddLayer("Placeholder", Color.FromRgb(200, 200, 210));
-        string package = scene.Availability == SceneAvailability.NoSkiaOnly ? "the NoSkia package" : "the Skia package";
+        string package = scene.Availability == SceneAvailability.NoSkiaOnly ? "the NoSkia package" : "the Skia-based packages";
         session.DrawText(scene.Title, DemoFrame.Width / 2f, 330, 36, null, TextAlign.Center);
         session.DrawText("This scene is drawn only by " + package + ".", DemoFrame.Width / 2f, 390, 20, Color.FromRgb(150, 152, 166), TextAlign.Center);
         session.ExportPixels(rgba, new Size(DemoFrame.Width, DemoFrame.Height));

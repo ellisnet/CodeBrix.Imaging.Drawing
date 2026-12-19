@@ -15,19 +15,19 @@ namespace AnimationDemoApp.Hosting;
 
 /// <summary>
 /// The live view: an SDL3 window playing the scenes in real time. Each painter writes its frame into its own
-/// buffer; SkiaSharp lays the frame - or, side by side, both painters' frames - out on a raster surface, which
+/// buffer; SkiaSharp lays the frame - or, side by side, every painter's frame - out on a raster surface, which
 /// is uploaded to a streaming SDL texture and scaled to fit the window (letterboxed). The play state is the
 /// library's <see cref="PlaybackController" /> over the catalog's timeline.
 /// Keys: Space pause/play (at the end: play again), Left/Right seek 1 s (Shift: previous/next scene), Home
-/// restart, D show/hide the debug overlay (timecode, frame, current scene), Esc quit; with two painters, Tab goes
-/// to the next view (each painter alone, then side by side).
+/// restart, D show/hide the debug overlay (timecode, frame, current scene), Esc quit; with two or three painters,
+/// Tab goes to the next view (each painter alone, then side by side).
 /// </summary>
 internal static unsafe class LiveWindow
 {
     private const int Gap = 24;
 
     /// <summary>Runs the live view until the window is closed.</summary>
-    /// <param name="painters">The painters to show: one, or two to compare.</param>
+    /// <param name="painters">The painters to show: one, or two or three to compare.</param>
     /// <param name="catalog">The scenes being played (for the timeline and the window title).</param>
     /// <returns>The process exit code.</returns>
     public static int Run(IReadOnlyList<IFramePainter> painters, SceneCatalog catalog)
@@ -50,11 +50,13 @@ internal static unsafe class LiveWindow
         {
             for (int i = 0; i < frames.Length; i++) frames[i] = Marshal.AllocHGlobal(frameBytes);
 
-            // The views: each painter alone, then (with two painters) both side by side - which is shown first.
+            // The views: each painter alone, then (with several painters) all side by side - which is shown first.
             int views = painters.Count > 1 ? painters.Count + 1 : 1;
             int view = views - 1;
 
-            window = SDL_CreateWindow("Animation Demo", painters.Count > 1 ? (painters.Count * 640) + 12 : 960, painters.Count > 1 ? 380 : 560,
+            // Side by side, each pane starts 640 wide (480 for three, so the window fits a 1920-wide screen).
+            int pane = painters.Count > 2 ? 480 : 640;
+            window = SDL_CreateWindow("Animation Demo", painters.Count > 1 ? (painters.Count * pane) + 12 : 960, painters.Count > 1 ? (pane * 9 / 16) + 20 : 560,
                 SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (window == null) return Fail("SDL_CreateWindow");
             renderer = SDL_CreateRenderer(window, (byte*)null);
@@ -128,7 +130,7 @@ internal static unsafe class LiveWindow
                 bool both = view >= painters.Count;
                 if (view != shownView)
                 {
-                    // The surface is one frame wide, or two frames and a gap.
+                    // The surface is one frame wide, or one frame per painter with gaps between them.
                     surface?.Dispose();
                     if (texture != null) SDL_DestroyTexture(texture);
                     if (pixels != IntPtr.Zero) Marshal.FreeHGlobal(pixels);

@@ -11,6 +11,8 @@ using CodeBrix.Imaging.PixelFormats;
 using SilverAssertions;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
+#elif GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
 #else
 using SkiaSharp;
 #endif

@@ -11,11 +11,10 @@ itself.
 PURPOSE AND SCOPE
 =================
 
-The repository produces TWO published NuGet packages out of SIX projects
-under src/. The two packages are deliberate EITHER/OR alternatives: they
-compile the same drawing-session source files into the same
-CodeBrix.Imaging.Drawing namespaces, so an application references one or the
-other, never both.
+The repository produces THREE NuGet packages out of NINE projects under
+src/. The three packages are deliberate EITHER/OR alternatives: they compile
+the same drawing-session source files into the same CodeBrix.Imaging.Drawing
+namespaces, so an application references exactly one of them.
 
   CodeBrix.Imaging.Drawing.ApacheLicenseForever
       Packed by      src/CodeBrix.Imaging.Drawing.Package/
@@ -33,9 +32,29 @@ other, never both.
       Backend        fully managed (no native libraries at all)
       Consumer guide AGENT-README-NOSKIA.txt
 
-Both packages are published on nuget.org. Both carry SVG with the same API:
-the SVG assemblies compile one copy of the scene compiler and the facade (see
-SVG IN BOTH PACKAGES below).
+  CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever
+      Packed by      src/CodeBrix.Imaging.Drawing.GraphicsCore.Package/
+                     CodeBrix.Imaging.Drawing.GraphicsCore.Package.csproj
+      Assemblies     CodeBrix.Imaging.Drawing.GraphicsCore
+                     CodeBrix.Imaging.Drawing.GraphicsCore.Svg
+      Backend        CodeBrix.GraphicsCore (Skia m159; raster canvases, and
+                     Graphite on WebGPU / Dawn for GPU surfaces)
+      Consumer guide AGENT-README-GRAPHICSCORE.txt
+
+The Skia and NoSkia packages are published on nuget.org; the GraphicsCore
+package is not yet, because it pins TEMPORARY local-feed builds (see LOCAL
+FEED below). All three carry SVG with the same API: the SVG assemblies
+compile one copy of the scene compiler and the facade (see SVG IN BOTH
+PACKAGES below).
+
+THE GRAPHICSCORE FLAVOUR IS THE SKIA FLAVOUR ON ANOTHER SKIA. Its two
+assemblies compile the Skia flavour's sources UNCHANGED (linked, with the
+GRAPHICSCORE compile symbol, which only switches their SkiaSharp using
+directives to CodeBrix.GraphicsCore.Skia - the same SK* types, ported from
+SkiaSharp). So wherever this file compares "both packages", "the two
+packages" or "the Skia flavour" with the NoSkia one, it is comparing the two
+ENGINES: everything said of the Skia flavour holds for the GraphicsCore
+flavour, and the parity suites prove it (see TESTING).
 
 REPOSITORY LAYOUT
 =================
@@ -63,10 +82,11 @@ src/CodeBrix.Imaging.Drawing/          the SkiaSharp-backed library; the
   SessionPaint.cs, SessionPaintKind.cs, LinePaint.cs   a live render's look
                                        (as authored, line drawing, flat)
   SessionWipe.cs, WipeEdge.cs, WipeEdgeKind.cs   the wipe between two renders
-  InternalsVisibleTo.cs                grants internals to BOTH test
-                                       assemblies (CodeBrix.Imaging.Drawing.Tests
-                                       and CodeBrix.Imaging.Drawing.NoSkia.Tests,
-                                       because the same sources compile into both)
+  InternalsVisibleTo.cs                grants internals to each flavour's test
+                                       assembly (CodeBrix.Imaging.Drawing.Tests,
+                                       .NoSkia.Tests and .GraphicsCore.Tests,
+                                       because the same sources compile into
+                                       all three) and to its SVG assembly
   Models/                              DrawingElement, Stroke, StrokePoint,
                                        DrawingLayer, and the animation model's
                                        DrawingTransform, DrawingCamera,
@@ -346,14 +366,31 @@ src/CodeBrix.Imaging.Drawing.Svg/      the Skia flavour's SVG assembly: LINKS
 src/CodeBrix.Imaging.Drawing.Package/  packaging-only project (no code) for
                                        the Skia package
 
+src/CodeBrix.Imaging.Drawing.GraphicsCore/   the GraphicsCore flavour: no
+                                       sources of its own - it LINKS every
+                                       source of src/CodeBrix.Imaging.Drawing
+                                       with GRAPHICSCORE defined, and
+                                       references CodeBrix.GraphicsCore
+src/CodeBrix.Imaging.Drawing.GraphicsCore.Svg/   its SVG assembly: no
+                                       sources of its own - it links exactly
+                                       what src/CodeBrix.Imaging.Drawing.Svg
+                                       compiles (the shared SVG sources and
+                                       that project's own files) with
+                                       GRAPHICSCORE defined
+src/CodeBrix.Imaging.Drawing.GraphicsCore.Package/   packaging-only project
+                                       (no code) for the GraphicsCore package
+
 tests/                                 see TESTING below
 samples/                               sample applications, each with its own
                                        solution; see EXTRAS-README.txt
 
 Root solutions:
-  CodeBrix.Imaging.Drawing.slnx          cross-platform: the six src projects
-                                         and the three test projects; builds with
-                                         the plain .NET SDK on Linux/macOS/Windows
+  CodeBrix.Imaging.Drawing.slnx          cross-platform: every src project and
+                                         every test project; builds with the plain
+                                         .NET SDK on Linux/macOS/Windows (the
+                                         GraphicsCore suites RUN on Linux x64 only:
+                                         the only CodeBrix.GraphicsCore platform
+                                         package so far)
   CodeBrix.Imaging.Drawing.Windows.slnx  a Windows-host superset that additionally
                                          carries the sample's native WinUI 3 and
                                          WPF heads
@@ -397,6 +434,27 @@ anything under src/.
 2. The NoSkia project defines the NOSKIA compile symbol. In the shared
    sources that symbol switches their `using SkiaSharp;` directives to
    `using CodeBrix.Imaging.Drawing.NoSkia;`, where the workalike types live.
+   The GraphicsCore project links the same sources (the same Compile item)
+   and defines GRAPHICSCORE, which switches them to
+   `using CodeBrix.GraphicsCore.Skia;`. The pattern in every shared file that
+   names an engine type:
+
+       #if NOSKIA
+       using CodeBrix.Imaging.Drawing.NoSkia;
+       #elif GRAPHICSCORE
+       using CodeBrix.GraphicsCore.Skia;
+       #else
+       using SkiaSharp;
+       #endif
+
+   A Skia-flavour-only file that must spell SkiaSharp.X fully qualified (the
+   SVG backend, where the vendored shim types carry the same SK names) adds
+   `#if GRAPHICSCORE` / `using SkiaSharp = CodeBrix.GraphicsCore.Skia;` /
+   `#endif` instead, so its text stays as it is; SvgTypeAliases.cs (and the
+   test suite's SvgTestTypeAliases.cs) carry their alias list twice, in an
+   #if GRAPHICSCORE / #else pair - global alias targets cannot go through
+   another alias. A new shared file that names an engine type follows the
+   same pattern, or the GraphicsCore build fails.
 
 3. NoSkiaTypeAliases.cs is the ONE deliberate exception to the family's
    "no global usings" convention. It carries a global using alias per
@@ -442,15 +500,16 @@ BUILDING
   at or above 10.0.404 builds the repository (never a later major or minor
   release, never a preview). It also selects the Microsoft.Testing.Platform
   test runner.
-- GeneratePackageOnBuild is TRUE on both packable projects (the two
+- GeneratePackageOnBuild is TRUE on the packable projects (the three
   packaging-only projects), so an ordinary build produces .nupkg files (see
   PACKAGING AND PUBLISHING).
 - No sample is in the root cross-platform solution; each sample has its own
   solution under samples/ (EXTRAS-README.txt). Samples other than
   PainDiagram consume the library by PackageReference; to try unpublished
   library changes in one, restore it with an extra --source pointing at a
-  local folder holding this build's .nupkg files - never add that path or a
-  nuget.config to the repository.
+  local folder holding this build's .nupkg files. The repository's
+  nuget.config adds exactly one extra source, the TEMPORARY local feed of
+  LOCAL FEED below; never add another.
 - PENDING SVGPARSE REPLACEMENTS: two reflection workarounds stand in for
   public CodeBrix.SvgParse API that exists in that library's source but is
   not yet in the pinned (published) package. Once a CodeBrix.SvgParse with it
@@ -469,7 +528,7 @@ BUILDING
   Both workaround sites carry a comment saying so. Re-run the trimmed
   publish check (NOTES, TRIMMING) afterwards.
 - The Windows-only solution needs Windows build tooling for the sample's
-  native WinUI 3 head; the six src projects and the test projects build
+  native WinUI 3 head; the src projects and the test projects build
   everywhere.
 
 TESTING
@@ -477,7 +536,7 @@ TESTING
 
     dotnet test CodeBrix.Imaging.Drawing.slnx
 
-Three test projects, plus a folder of linked helper sources:
+Five test projects, plus a folder of linked helper sources:
 
   tests/CodeBrix.Imaging.Drawing.Tests
       The canonical suite, against the SkiaSharp backend. References the
@@ -545,13 +604,62 @@ Three test projects, plus a folder of linked helper sources:
       per part, and the exported API (the same types and members once the
       engine types and the registry's name are folded together).
       PackageContentTests.cs opens the newest package each packaging project
-      produced (the suite references both projects so a test build packs
-      them) and checks its files and declared dependencies - the Skia
+      produced (the suite references the three projects so a test build
+      packs them) and checks its files and declared dependencies - the Skia
       package carries the SVG assembly, CodeBrix.SvgParse and exactly the
-      pinned SkiaSharp, and nothing HarfBuzz.
+      pinned SkiaSharp, and nothing HarfBuzz; the GraphicsCore package
+      depends on CodeBrix.GraphicsCore instead of SkiaSharp and on no
+      platform package; the three declare the NoSkia package's dependencies
+      at equal versions; each carries the AGENT-README written for it.
+      THE THIRD FLAVOUR: the suite also references the GraphicsCore flavour
+      and its SVG assembly under the alias "graphicscore" (its SVG assembly
+      declares the Skia flavour's SVG namespaces, so it needs the alias too)
+      and the CodeBrix.GraphicsCore.LinuxX64 platform package - SkiaSharp's
+      and CodeBrix.GraphicsCore's natives load side by side in one process.
+      GraphicsCoreFlavourParityTests.cs (with GraphicsCoreSessionAdapter and
+      GraphicsCoreFrameAdapter, the adapters of the graphicscore alias)
+      compares the GraphicsCore flavour with the Skia flavour: the same
+      exported API (core and SVG assemblies, SK types folded), and session
+      scenarios, frames, masks, overlays, every SVG sample (plus the filter
+      and addition samples) and every Lottie document drawn within the
+      image tolerance AND byte for byte - the two builds of Skia m159
+      rasterise alike on Linux x64. If a future CodeBrix.GraphicsCore build
+      makes that byte-for-byte check fail by a level, keep the tolerance
+      check and decide about the exact one; do not loosen anything else.
+
+  tests/CodeBrix.Imaging.Drawing.GraphicsCore.Tests
+      The canonical suite again, against the GraphicsCore flavour: it LINKS
+      every source of tests/CodeBrix.Imaging.Drawing.Tests plus exactly the
+      files that project links itself (keep that list equal to the Skia
+      suite's), with GRAPHICSCORE defined (the same #elif GRAPHICSCORE
+      usings as the library sources), and references the
+      CodeBrix.GraphicsCore.LinuxX64 platform package for the natives. Its
+      OWN files are under Graphite/: a session rendered straight onto a
+      Graphite surface on a WebGPU (Dawn) device - as on a raster canvas, its
+      live caches kept across GPU frames, SVG and Lottie elements included.
+      They need a WebGPU adapter (a Vulkan driver) and FAIL without one.
+      GRAPHITE AND RASTER IMAGES: the renderer composites its layers' cached
+      bitmaps onto the target canvas as raster images, and Graphite drops a
+      raster image unless the recorder was created with an image provider
+      that uploads it (GraphiteTestDevice creates one; the consumer guide
+      says so).
+
+  tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests
+      The parity suite again, with the GraphicsCore flavour in the skia
+      seat: it LINKS every source of tests/CodeBrix.Imaging.Drawing.ParityTests
+      except PackageContentTests.cs, SvgParityTests.cs and GraphicsCore*.cs
+      (they do not involve the skia seat, or need both Skia flavours at
+      once) and binds the "skia" alias to the GraphicsCore flavour, so
+      every guarantee the Skia flavour keeps against the NoSkia flavour is
+      checked for the GraphicsCore flavour too. GRAPHICSCORE is defined for
+      the few places that differ: the canvases the skia seat draws on, the
+      assembly name the alias check expects, and
+      FilterPrimitivesParityTests' comparison with CodeBrix.SkiaSvg's native
+      filters (SkiaSharp-typed; compiled out here). With the graphicscore
+      comparisons of the parity suite, the parity is three-way.
 
   tests/Shared/
-      ImageComparison.cs and SvgTestAssets.cs, linked into all three test
+      ImageComparison.cs and SvgTestAssets.cs, linked into the test
       projects (the canonical suite takes ImageComparison.cs for the
       pinned-output test and SvgTestAssets.cs for the linked SVG tests). Not
       a project of its own.
@@ -813,7 +921,7 @@ drawing-lag bug (66 ms -> 4 ms per frame once fixed).
 PACKAGING AND PUBLISHING
 ========================
 
-Versioning. Both packable projects compute the version in MSBuild at build
+Versioning. The packable projects compute the version in MSBuild at build
 time as 1.<years since the base year>.<day of year>.<minute of day>, all from
 System.DateTime.UtcNow, with the base year set by the _VersionBaseYear
 property. Never hardcode a <Version>. Consequences to remember: every build
@@ -859,16 +967,71 @@ projects).
 The packaging project packs the same four root files, with
 AGENT-README-NOSKIA.txt renamed inside the package to AGENT-README.txt.
 
-So each package contains exactly one file named AGENT-README.txt, and it is
-the right one for that package. If you rename either root AGENT-README file,
-fix the matching <None Include=...> line in the packing csproj.
+What the GraphicsCore package ships. src/CodeBrix.Imaging.Drawing.GraphicsCore
+and src/CodeBrix.Imaging.Drawing.GraphicsCore.Svg both set IsPackable=false;
+the packaging-only project src/CodeBrix.Imaging.Drawing.GraphicsCore.Package
+(package id CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever) folds
+the two assemblies and their XML documentation into lib/<tfm> through the
+IncludeGraphicsCoreAssembliesInPackage target - the same mechanism as the
+other two. It packs the same four root files, with
+AGENT-README-GRAPHICSCORE.txt renamed inside the package to AGENT-README.txt.
+Declared dependencies: CodeBrix.GraphicsCore.ApacheLicenseForever,
+CodeBrix.Imaging.ApacheLicenseForever, CodeBrix.PolygonTools.MitLicenseForever
+and CodeBrix.SvgParse.MsplLicenseForever - the Skia package's list with
+CodeBrix.GraphicsCore in SkiaSharp's place, and NO platform package (the
+application adds CodeBrix.GraphicsCore's platform package for each platform
+it runs on, as for any CodeBrix.GraphicsCore application). Keep the shared
+dependencies at the versions the other two packages declare.
 
-Publishing checklist: build the solution (which packs), confirm both .nupkg
-files carry the expected AGENT-README.txt, and tag the repository with the
-version that was pushed. Both packages carry
+So each package contains exactly one file named AGENT-README.txt, and it is
+the right one for that package. If you rename a root AGENT-README file, fix
+the matching <None Include=...> line in the packing csproj.
+
+Publishing checklist: build the solution (which packs), confirm each .nupkg
+carries the expected AGENT-README.txt, and tag the repository with the
+version that was pushed. The GraphicsCore package cannot be published while
+it pins local-feed builds (LOCAL FEED). All three packages carry
 PackageRequireLicenseAcceptance=true and the Apache-2.0 license expression;
-the ".ApacheLicenseForever" suffix on both package IDs is a permanent promise
+the ".ApacheLicenseForever" suffix on the package IDs is a permanent promise
 that those IDs are only ever published under Apache-2.0.
+
+LOCAL FEED
+==========
+
+The GraphicsCore flavour depends on CodeBrix.GraphicsCore.ApacheLicenseForever,
+and its test projects and the AnimationDemoApp.GraphicsCore sample on
+CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever (the native libraries),
+pinned to TEMPORARY packages built from the local CodeBrix.GraphicsCore
+repository: neither is on nuget.org yet. Their dependency
+CodeBrix.Sdl3.ZlibLicenseForever is a local build too (newer than the
+published one). nuget.config at the repository root adds the feed folder
+~/ClaudeHome/local-feed-codebrix-graphicscore for them; that folder exists
+only on the development machine, and NuGet fails any restore that has to
+download a package while a listed local source folder is missing (NU1301) -
+so on any other machine this repository does not restore (any flavour)
+until the folder exists or the line is gone. The
+AnimationDemoApp.GraphicsCore sample also pins this repository's own
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever from that feed
+(a Release pack of src/CodeBrix.Imaging.Drawing.GraphicsCore.Package, the
+.nupkg copied into the folder).
+
+Where the pins are: src/CodeBrix.Imaging.Drawing.GraphicsCore and
+src/CodeBrix.Imaging.Drawing.GraphicsCore.Package (CodeBrix.GraphicsCore);
+tests/CodeBrix.Imaging.Drawing.GraphicsCore.Tests,
+tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests,
+tests/CodeBrix.Imaging.Drawing.ParityTests and
+samples/AnimationDemoApp/AnimationDemoApp.GraphicsCore (the LinuxX64
+platform package; the sample also pins CodeBrix.Sdl3 at the version
+CodeBrix.GraphicsCore depends on, and the GraphicsCore flavour package).
+
+The publish chain is CodeBrix.Sdl3 -> CodeBrix.GraphicsCore (+ its platform
+packages) -> the GraphicsCore package of this repository -> the sample's
+pin. Once CodeBrix.GraphicsCore and its platform package are on nuget.org:
+pin the published versions in the places above, pin the published
+GraphicsCore flavour package in the sample once it is out, delete the
+local-feed line from nuget.config (and nuget.config itself if nothing is
+left in it, with its .slnx entries), delete the "TEMPORARY local-feed"
+comments above those PackageReferences, and delete this section.
 
 PROVENANCE AND VENDORED SOURCES
 ===============================
@@ -994,6 +1157,13 @@ sync with anything below that changes.
 
 - The SVG parsing dependency, CodeBrix.SvgParse.MsplLicenseForever (Ms-PL,
   SVG.NET lineage), is consumed as a NuGet package only.
+
+- The GraphicsCore flavour's drawing dependency,
+  CodeBrix.GraphicsCore.ApacheLicenseForever (Apache-2.0 AND BSD-3-Clause;
+  the CodeBrix family's Skia/Graphite/Dawn stack, its drawing API ported from
+  SkiaSharp), is consumed as a NuGet package only; the GraphicsCore flavour
+  adds no source of its own (it links the Skia flavour's), so it brings no
+  new third-party code. Its entry is in THIRD-PARTY-NOTICES.txt.
 
 - The polygon clipping dependency of both packages,
   CodeBrix.PolygonTools.MitLicenseForever (MIT AND BSL-1.0 - the CodeBrix
@@ -2128,16 +2298,21 @@ for the workalike engine that has to match it): SKPath.MoveTo/LineTo are
 obsolete - build a path with SKPathBuilder and then detach it - and the
 DrawBitmap overloads require an SKSamplingOptions argument. The managed
 engine mirrors both shapes (DrawingPathBuilder, DrawingSamplingOptions).
+CodeBrix.GraphicsCore.Skia has every SkiaSharp member these sources use (the
+same names, overloads and obsolete markers), so the GraphicsCore compile
+needs nothing more than the using switch; keep new code to members both
+have - the GraphicsCore build (in the root solution) is the check.
 
 NOTES
 =====
 
 - Both root .slnx solutions list the repository's plain-text documents under
   a "Solution Items" folder, and both already name the split files:
-  AGENT-README-SKIA.txt, AGENT-README-NOSKIA.txt, MAINTAINER-README.txt,
-  EXTRAS-README.txt, README-INDEX.txt, README.md, THIRD-PARTY-NOTICES.txt,
-  LICENSE and icon-codebrix-128.png (the cross-platform solution adds
-  .gitignore and global.json). There is no combined AGENT-README.txt in this
+  AGENT-README-SKIA.txt, AGENT-README-NOSKIA.txt,
+  AGENT-README-GRAPHICSCORE.txt, MAINTAINER-README.txt, EXTRAS-README.txt,
+  README-INDEX.txt, README.md, THIRD-PARTY-NOTICES.txt, nuget.config, LICENSE
+  and icon-codebrix-128.png (the cross-platform solution adds .gitignore and
+  global.json). There is no combined AGENT-README.txt in this
   repository. Add any new root document to both lists.
 - The eight AI-agent pointer files at the root (AGENTS.md, CLAUDE.md,
   .clinerules, .cursorrules, .cursor/rules/agent-readme.mdc, .windsurfrules,
@@ -2146,10 +2321,11 @@ NOTES
   across the CodeBrix family from a canonical copy - do not hand-edit them
   here.
 - README.md is the human-facing overview shown on GitHub and on nuget.org,
-  and both packages embed it. Keep it short and keep it consistent with the
+  and all three packages embed it. Keep it short and keep it consistent with the
   AGENT-README files.
-- The two packages must be shipped as a matched pair once the companion is
-  published, since they carry the same session sources.
+- The packages must be shipped as a matched set (the GraphicsCore package
+  too, once it can be published), since they carry the same session
+  sources.
 - TRIMMING: the NoSkia package's assemblies and CodeBrix.Imaging.Drawing are
   trim-clean; the Skia flavour's SVG assembly compiles the same reflection
   (SvgParseInternals, SvgElementAttributes) and is checked with the same recipe. A fully trimmed publish of

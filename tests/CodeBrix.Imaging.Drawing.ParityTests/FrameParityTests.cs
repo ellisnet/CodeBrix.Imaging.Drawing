@@ -36,7 +36,7 @@ public class FrameParityTests
         return stream.ToArray();
     }
 
-    private static void BuildGradientScene(IFrameAdapter session)
+    internal static void BuildGradientScene(IFrameAdapter session)
     {
         session.SetBackgroundFillColor(Color.FromRgb(7, 6, 16));
         session.AddLayer("Sky", Color.Black);
@@ -264,7 +264,7 @@ public class FrameParityTests
         return RawToPng(rgba, size);
     }
 
-    private static void BuildMaskScene(IFrameAdapter session)
+    internal static void BuildMaskScene(IFrameAdapter session)
     {
         session.SetBackgroundFillColor(Color.FromRgb(240, 236, 220));
         session.AddLayer("Shapes", Color.Black);

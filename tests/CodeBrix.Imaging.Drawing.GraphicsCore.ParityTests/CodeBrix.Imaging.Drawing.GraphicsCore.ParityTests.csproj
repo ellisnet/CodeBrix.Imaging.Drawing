@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      GRAPHICSCORE switches the linked parity sources' SkiaSharp using directives (the canvases the
+      skia seat draws on) to CodeBrix.GraphicsCore.Skia, as in the library sources.
+    -->
+    <DefineConstants>$(DefineConstants);GRAPHICSCORE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="SilverAssertions.ApacheLicenseForever" Version="1.0.335.145" />
+    <!--
+      The native libraries (libCodeBrixSkia, libcodebrix_harfbuzz). A TEMPORARY local-feed build until it
+      is published - see MAINTAINER-README.txt, LOCAL FEED.
+    -->
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.350.286" />
+  </ItemGroup>
+
+  <!--
+    THE PARITY SUITE AGAIN, WITH THE GRAPHICSCORE FLAVOUR IN THE SKIA SEAT. Every parity test of
+    tests/CodeBrix.Imaging.Drawing.ParityTests is linked (not copied) and compiled here with the "skia"
+    extern alias bound to the GraphicsCore flavour instead of the SkiaSharp one, so every guarantee the
+    Skia flavour keeps against the NoSkia flavour is checked for the GraphicsCore flavour too. Left out:
+    PackageContentTests and SvgParityTests (they do not involve the skia seat; the parity suite runs
+    them) and the GraphicsCore*.cs files there (the direct GraphicsCore-against-Skia comparisons, which
+    need both SkiaSharp-based and GraphicsCore-based assemblies at once). Together with that suite this
+    makes the parity three-way: skia/noskia and graphicscore/skia there, graphicscore/noskia here.
+  -->
+  <ItemGroup>
+    <Compile Include="..\CodeBrix.Imaging.Drawing.ParityTests\**\*.cs" Exclude="..\CodeBrix.Imaging.Drawing.ParityTests\bin\**;..\CodeBrix.Imaging.Drawing.ParityTests\obj\**;..\CodeBrix.Imaging.Drawing.ParityTests\PackageContentTests.cs;..\CodeBrix.Imaging.Drawing.ParityTests\SvgParityTests.cs;..\CodeBrix.Imaging.Drawing.ParityTests\GraphicsCore*.cs" LinkBase="Shared" />
+    <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore\CodeBrix.Imaging.Drawing.GraphicsCore.csproj" Aliases="skia" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.NoSkia\CodeBrix.Imaging.Drawing.NoSkia.csproj" Aliases="noskia" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.NoSkia.Svg\CodeBrix.Imaging.Drawing.NoSkia.Svg.csproj" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore.Svg\CodeBrix.Imaging.Drawing.GraphicsCore.Svg.csproj" />
+  </ItemGroup>
+
+</Project>

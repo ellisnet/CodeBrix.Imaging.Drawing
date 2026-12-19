@@ -3,13 +3,13 @@ using System;
 namespace AnimationDemoApp.Demo;
 
 /// <summary>
-/// Something that can produce any frame of the demo. The sample has two: the scenes drawn with
+/// Something that can produce any frame of the demo. The sample has three: the scenes drawn with
 /// CodeBrix.Imaging.Drawing (SkiaSharp) in this process, and the same scenes drawn with
-/// CodeBrix.Imaging.Drawing.NoSkia in a second program.
+/// CodeBrix.Imaging.Drawing.NoSkia and with CodeBrix.Imaging.Drawing.GraphicsCore, each in a program of its own.
 /// </summary>
 internal interface IFramePainter : IDisposable
 {
-    /// <summary>A short name for the painter ("skia" or "noskia"), for window titles and file names.</summary>
+    /// <summary>A short name for the painter ("skia", "noskia" or "graphicscore"), for window titles and file names.</summary>
     string Name { get; }
 
     /// <summary>

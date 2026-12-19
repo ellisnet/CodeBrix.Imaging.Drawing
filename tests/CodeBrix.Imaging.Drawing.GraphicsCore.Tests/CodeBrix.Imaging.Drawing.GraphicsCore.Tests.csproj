@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      GRAPHICSCORE selects the CodeBrix.GraphicsCore stack in the linked test sources, exactly as it
+      does in the library sources - see the CodeBrix.Imaging.Drawing.GraphicsCore project.
+    -->
+    <DefineConstants>$(DefineConstants);GRAPHICSCORE</DefineConstants>
+    <!-- The Graphite tests (Graphite/, this suite's own) create their WebGPU device through the pointer API. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="SilverAssertions.ApacheLicenseForever" Version="1.0.335.145" />
+    <!--
+      The native libraries (libCodeBrixSkia, libcodebrix_harfbuzz) for the platform the suite runs on.
+      A TEMPORARY local-feed build until it is published - see MAINTAINER-README.txt, LOCAL FEED.
+    -->
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.350.286" />
+  </ItemGroup>
+
+  <!--
+    The Skia flavour's complete suite is compiled from the SAME source files - linked, not copied -
+    and runs against the GraphicsCore flavour, so it must satisfy the same guarantees: every file of
+    tests/CodeBrix.Imaging.Drawing.Tests, plus exactly the files that project links itself (the
+    shared helpers and the flavour-neutral SVG tests of the NoSkia suite). Keep the second group
+    equal to the Skia suite's list.
+  -->
+  <ItemGroup>
+    <Compile Include="..\CodeBrix.Imaging.Drawing.Tests\**\*.cs" Exclude="..\CodeBrix.Imaging.Drawing.Tests\bin\**;..\CodeBrix.Imaging.Drawing.Tests\obj\**" LinkBase="Shared" />
+    <Compile Include="..\Shared\ImageComparison.cs" Link="Shared\ImageComparison.cs" />
+    <Compile Include="..\Shared\SvgTestAssets.cs" Link="Shared\SvgTestAssets.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\SvgReferenceTests.cs" Link="Svg\SvgReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgTests.cs" Link="Svg\DrawingSvgTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgSceneTests.cs" Link="Svg\DrawingSvgSceneTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgShapeTests.cs" Link="Svg\DrawingSvgShapeTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgSurfaceTests.cs" Link="Svg\DrawingSvgSurfaceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgWarningTests.cs" Link="Svg\DrawingSvgWarningTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFontRegistryTests.cs" Link="Svg\SvgFontRegistryTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgAnimationTests.cs" Link="Svg\DrawingSvgAnimationTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgDocumentAnimationTests.cs" Link="Svg\DrawingSvgDocumentAnimationTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgAdditionsTests.cs" Link="Svg\DrawingSvgAdditionsTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgAdditionsReferenceTests.cs" Link="Svg\SvgAdditionsReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFilterReferenceTests.cs" Link="Svg\SvgFilterReferenceTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgFilterPrimitivesTests.cs" Link="Svg\DrawingSvgFilterPrimitivesTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgReferenceCycleTests.cs" Link="Svg\DrawingSvgReferenceCycleTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgElementAttributesTests.cs" Link="Svg\SvgElementAttributesTests.cs" />
+  </ItemGroup>
+
+  <!--
+    Graphite/ holds this suite's OWN tests (not linked anywhere): sessions rendered straight onto GPU
+    surfaces, which only this flavour can do. They need a WebGPU adapter (a Vulkan driver) and fail
+    without one.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore\CodeBrix.Imaging.Drawing.GraphicsCore.csproj" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore.Svg\CodeBrix.Imaging.Drawing.GraphicsCore.Svg.csproj" />
+  </ItemGroup>
+
+</Project>

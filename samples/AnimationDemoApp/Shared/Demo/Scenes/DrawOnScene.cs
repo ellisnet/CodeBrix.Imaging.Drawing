@@ -96,6 +96,13 @@ internal sealed class DrawOnScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     private static FloatTrack Looping(FloatTrack track)

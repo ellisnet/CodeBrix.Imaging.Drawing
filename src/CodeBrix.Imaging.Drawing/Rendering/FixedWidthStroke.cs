@@ -3,6 +3,8 @@ using System.Numerics;
 using CodeBrix.Imaging.Drawing.Paths;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
+#elif GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
 #else
 using SkiaSharp;
 #endif

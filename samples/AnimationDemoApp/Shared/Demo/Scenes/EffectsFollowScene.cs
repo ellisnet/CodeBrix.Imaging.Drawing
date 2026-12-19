@@ -91,6 +91,13 @@ internal sealed class EffectsFollowScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     //A card that spins once in the scene's 8 seconds, its shadow falling by the given rule

@@ -7,12 +7,13 @@ If you are an AI coding agent: find the NuGet package you are consuming below
 and read its AGENT-README file in full. Read MAINTAINER-README.txt only if you
 are changing this repository itself.
 
-This repository produces TWO packages that are EITHER/OR alternatives - they
-declare the same types in the same namespaces, so an application references
-one or the other, never both. Both
-CodeBrix.Imaging.Drawing.ApacheLicenseForever and its companion,
-CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever, are published on
-nuget.org.
+This repository produces THREE packages that are EITHER/OR alternatives -
+they declare the same types in the same namespaces, so an application
+references exactly one of them, never two. CodeBrix.Imaging.Drawing.ApacheLicenseForever
+and its companion, CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever, are
+published on nuget.org; the third,
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever, is not published
+yet (it waits for CodeBrix.GraphicsCore to be published).
 
 AGENT-README FILES (consumer documentation, one per NuGet package)
 ------------------------------------------------------------------
@@ -25,6 +26,11 @@ AGENT-README FILES (consumer documentation, one per NuGet package)
       CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever (the companion
       package) — the same drawing-session and SVG API with zero native
       dependencies, plus a fully managed drawing engine.
+  AGENT-README-GRAPHICSCORE.txt
+      CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever — the same
+      drawing-session and SVG API on CodeBrix.GraphicsCore (Skia with the
+      Graphite GPU renderer on WebGPU) instead of SkiaSharp; sessions also
+      render straight onto GPU surfaces.
 
 MAINTAINER AND EXTRAS
 ---------------------
@@ -41,8 +47,8 @@ GENERAL
   README-INDEX.txt
       This file.
   THIRD-PARTY-NOTICES.txt
-      What came from where, and under which licences. Ships inside both
-      packages.
+      What came from where, and under which licences. Ships inside all
+      three packages.
   src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt
       The notices carried forward with the vendored SVG scene compiler (one
-      copy, compiled into the SVG assemblies of both packages).
+      copy, compiled into the SVG assemblies of all three packages).

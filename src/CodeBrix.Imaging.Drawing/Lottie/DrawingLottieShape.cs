@@ -9,6 +9,8 @@ using CodeBrix.Imaging.Drawing.Rendering;
 using CodeBrix.Imaging.Drawing.Shapes;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
+#elif GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
 #else
 using SkiaSharp;
 #endif

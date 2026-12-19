@@ -7,7 +7,11 @@ using CodeBrix.Imaging;
 using CodeBrix.Imaging.Drawing.TestSupport;
 using CodeBrix.Imaging.Formats.Png;
 using CodeBrix.Imaging.PixelFormats;
+#if GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
+#else
 using SkiaSharp;
+#endif
 using Xunit;
 using NCanvas = noskia::CodeBrix.Imaging.Drawing.NoSkia;
 using NE = noskia::CodeBrix.Imaging.Drawing.Effects;

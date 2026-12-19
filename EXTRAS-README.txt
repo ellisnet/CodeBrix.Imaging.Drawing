@@ -16,7 +16,9 @@ test tree (tests/), which is described in MAINTAINER-README.txt.
   samples/VanGoghPaintingDemo     a painterly animation: a C# port of a Python
                                   original, drawn with both packages
   samples/AnimationDemoApp        a scene-by-scene tour of library features,
-                                  drawn with both packages side by side
+                                  drawn with the packages side by side (all
+                                  three on request), plus a GPU live mode on
+                                  the GraphicsCore package
   samples/AutumnAviana            a complete animation made with the NoSkia
                                   package alone: falling leaves heap into a
                                   word, raccoons roll in a second line; renders
@@ -27,8 +29,10 @@ other samples consume the library as NuGet packages (PackageReference). To
 run one of those against unpublished library changes, build the library in
 Release (which packs the .nupkg files), copy the packages to a local folder,
 set the sample's package versions to that build's version, and restore with
-an extra --source for that folder. Never commit a nuget.config or a path to
-such a folder.
+an extra --source for that folder. Never commit a path to such a folder;
+the repository's nuget.config carries only the TEMPORARY local feed that
+the GraphicsCore flavour needs (MAINTAINER-README.txt, LOCAL FEED), which
+the AnimationDemoApp.GraphicsCore project uses too.
 
 THE PAINDIAGRAM SAMPLE APPLICATION (samples/PainDiagram)
 ========================================================
@@ -230,8 +234,9 @@ the Skia and NoSkia frames are identical, every pixel.
 THE ANIMATION DEMO SAMPLE (samples/AnimationDemoApp)
 ====================================================
 
-A tour of library features scene by scene, in 1280x720, drawn with both
-packages side by side. It has the same structure as the Van Gogh sample:
+A tour of library features scene by scene, in 1280x720, drawn with the
+packages side by side. It has the same structure as the Van Gogh sample,
+with a third painter for the GraphicsCore package:
 
   Shared/Demo                  the scene code, written against the session
                                API and CodeBrix.Imaging types only, so it
@@ -245,6 +250,15 @@ packages side by side. It has the same structure as the Van Gogh sample:
                                SkiaSharp, stills)
   AnimationDemoApp.NoSkia      the same scene code against the NoSkia
                                package: stills, or --serve for the main app
+  AnimationDemoApp.GraphicsCore  the same scene code against the GraphicsCore
+                               package (DEMO_GRAPHICSCORE; Linux x64): stills,
+                               --serve for the main app, and a GPU live mode
+                               of its own (below)
+
+The main application starts each other painter as a program of its own
+(Hosting/ProcessPainter.cs: one application cannot reference two of the
+packages); the build copies them into "noskia" and "graphicscore" folders
+beside it.
 
     dotnet run --project AnimationDemoApp                    # live: Skia | NoSkia
     dotnet run --project AnimationDemoApp -- --list          # the scenes and their times
@@ -252,6 +266,37 @@ packages side by side. It has the same structure as the Van Gogh sample:
     dotnet run --project AnimationDemoApp -- --scene text,fade --engine skia
     dotnet run --project AnimationDemoApp -- --scene water --sequence 0,2,12   # numbered frames -> Output/sequence
     dotnet run --project AnimationDemoApp -- --stills 3 --out FOLDER           # stills or a sequence elsewhere
+    dotnet run --project AnimationDemoApp -- --engine skia,noskia,graphicscore # all three side by side
+
+With three painters the --stills compare image holds the three frames side
+by side (skia | noskia | graphicscore); the graphicscore frames equal the
+skia frames byte for byte (one scene prints a measured time). Under a
+Wayland session SDL3 picks X11 (XWayland) unless told otherwise: set
+SDL_VIDEO_DRIVER=wayland for a native Wayland window (unset WAYLAND_DISPLAY
+or set SDL_VIDEO_DRIVER=x11 for X11).
+
+THE GPU LIVE MODE (AnimationDemoApp.GraphicsCore, Linux x64, a Vulkan
+driver): an SDL3 window, a WebGPU surface made from its X11 or Wayland
+handles (Gpu/GpuWindowSurface.cs), and every frame drawn by Skia's Graphite
+renderer on the GPU straight onto the swapchain texture (Gpu/GpuDevice.cs,
+Gpu/GpuFrame.cs). A scene that is one whole-frame drawing session
+(DemoScene.GetFrameSession) is rendered onto the window's canvas with
+DrawingSession.Render at the window's resolution; a scene that composes its
+frame from several pieces is drawn as a picture; the debug overlay (D) is a
+session rendered on top. The window title says which way the current scene
+went, and the log ends with frame counts. The session's layers are still
+rasterised into its CPU layer caches - Graphite composites them (the
+recorder uploads each raster image through its image provider) - so what the
+GPU path adds is drawing into a GPU frame on the application's own device,
+not faster rasterising. --gpu-stills draws the same frames onto an offscreen
+Graphite surface and reads them back (Output/stills/frame-graphicscore-gpu-*),
+so the GPU result can be checked without a screen.
+
+    cd AnimationDemoApp/bin/Debug/net10.0/graphicscore      # after building the solution
+    dotnet AnimationDemoApp.GraphicsCore.dll --live          # SDL3's choice of video driver
+    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver wayland --seconds 10
+    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver x11 --scene water,lottie
+    dotnet AnimationDemoApp.GraphicsCore.dll --gpu-stills 5,20
 
 Keys in the live window: Space pause/play, Left/Right seek one second (with
 Shift: the previous or next scene), Home restart, D show/hide the debug
@@ -335,11 +380,13 @@ filter primitives (tile, morphology, convolution, turbulence driving a
 displacement map and a lighting bump map, the lights); and Lottie
 documents looping, ping-ponging and playing one frame range at half speed
 beside ordinary elements.
-The plane panels come out byte-identical from both packages. Every scene,
-SVG and Lottie included, is drawn by both packages (DEMO_NOSKIA, defined by
-the NoSkia program, only chooses the SVG namespace); a scene may still
-declare that only one package can draw it, and the other side then shows a
-plain placeholder frame. It has no video output.
+The plane panels come out byte-identical from all packages. Every scene,
+SVG and Lottie included, is drawn by every package (DEMO_NOSKIA, defined by
+the NoSkia program, only chooses the SVG namespace; DEMO_GRAPHICSCORE,
+defined by the GraphicsCore program, only chooses LiveFrame.cs's canvas
+types); a scene may still declare that only some packages can draw it
+(SceneAvailability: the Skia-based packages, or NoSkia), and the others
+then show a plain placeholder frame. It has no video output.
 ASSETS (all in assets/, the sample's own copies): Roboto Regular and the
 variable Roboto (assets/Fonts, SIL OFL, OFL.txt) and Open Sans Regular (for
 Hebrew and SVG text; OFL-OpenSans.txt), from the CodeBrix.Platform.Fonts
@@ -350,7 +397,11 @@ repository. Pictures are drawn in code.
 PACKAGES: the sample pins the drawing packages it consumes from nuget.org:
 CodeBrix.Imaging.Drawing.ApacheLicenseForever (AnimationDemoApp.csproj)
 and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
-(AnimationDemoApp.NoSkia.csproj).
+(AnimationDemoApp.NoSkia.csproj). AnimationDemoApp.GraphicsCore.csproj pins
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever,
+CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever and CodeBrix.Sdl3 from
+the TEMPORARY local feed (MAINTAINER-README.txt, LOCAL FEED) until they are
+published.
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================

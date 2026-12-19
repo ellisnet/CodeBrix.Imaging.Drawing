@@ -37,6 +37,9 @@ using SSession = skia::CodeBrix.Imaging.Drawing.DrawingSession;
 using SSessionOptions = skia::CodeBrix.Imaging.Drawing.DrawingSessionOptions;
 using SStr = skia::CodeBrix.Imaging.Drawing.Strokes;
 using SW = skia::CodeBrix.Imaging.Drawing.Water;
+#if GRAPHICSCORE
+using SkiaSharp = CodeBrix.GraphicsCore.Skia;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.ParityTests;
 

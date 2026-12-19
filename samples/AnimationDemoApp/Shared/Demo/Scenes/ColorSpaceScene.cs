@@ -76,6 +76,13 @@ internal sealed class ColorSpaceScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     //Blue and yellow to begin with, both ends turning slowly round the colour wheel

@@ -9,7 +9,29 @@
 //map every Drawing* name those files use onto the SkiaSharp type of the same shape, which is what
 //keeps the shared files identical between the two packages. Keep this list to the names the linked
 //files actually use; the vendored compiler names none of them.
+//
+//The GraphicsCore flavour's SVG assembly (src/CodeBrix.Imaging.Drawing.GraphicsCore.Svg) links this
+//file with GRAPHICSCORE defined: there the same names map onto CodeBrix.GraphicsCore.Skia's types.
+//Keep the two lists equal.
 
+#if GRAPHICSCORE
+global using DrawingAlphaType = CodeBrix.GraphicsCore.Skia.SKAlphaType;
+global using DrawingBitmap = CodeBrix.GraphicsCore.Skia.SKBitmap;
+global using DrawingCanvas = CodeBrix.GraphicsCore.Skia.SKCanvas;
+global using DrawingClipOperation = CodeBrix.GraphicsCore.Skia.SKClipOperation;
+global using DrawingColor = CodeBrix.GraphicsCore.Skia.SKColor;
+global using DrawingColorType = CodeBrix.GraphicsCore.Skia.SKColorType;
+global using DrawingData = CodeBrix.GraphicsCore.Skia.SKData;
+global using DrawingEncodedImageFormat = CodeBrix.GraphicsCore.Skia.SKEncodedImageFormat;
+global using DrawingImage = CodeBrix.GraphicsCore.Skia.SKImage;
+global using DrawingImageInfo = CodeBrix.GraphicsCore.Skia.SKImageInfo;
+global using DrawingPath = CodeBrix.GraphicsCore.Skia.SKPath;
+global using DrawingPathBuilder = CodeBrix.GraphicsCore.Skia.SKPathBuilder;
+global using DrawingPathFillType = CodeBrix.GraphicsCore.Skia.SKPathFillType;
+global using DrawingPicture = CodeBrix.GraphicsCore.Skia.SKPicture;
+global using DrawingPoint = CodeBrix.GraphicsCore.Skia.SKPoint;
+global using DrawingRect = CodeBrix.GraphicsCore.Skia.SKRect;
+#else
 global using DrawingAlphaType = SkiaSharp.SKAlphaType;
 global using DrawingBitmap = SkiaSharp.SKBitmap;
 global using DrawingCanvas = SkiaSharp.SKCanvas;
@@ -26,3 +48,4 @@ global using DrawingPathFillType = SkiaSharp.SKPathFillType;
 global using DrawingPicture = SkiaSharp.SKPicture;
 global using DrawingPoint = SkiaSharp.SKPoint;
 global using DrawingRect = SkiaSharp.SKRect;
+#endif

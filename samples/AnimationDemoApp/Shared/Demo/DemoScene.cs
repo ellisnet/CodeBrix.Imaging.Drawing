@@ -12,8 +12,8 @@ namespace AnimationDemoApp.Demo;
 
 /// <summary>
 /// One named scene of the demo: a few seconds of animation that shows one group of library features. A scene is
-/// written against the drawing-session API and CodeBrix.Imaging value types only - never against SkiaSharp or the
-/// NoSkia engine types - so the same code draws through either package. To add a scene, derive from this class
+/// written against the drawing-session API and CodeBrix.Imaging value types only - never against SkiaSharp, the
+/// NoSkia engine or CodeBrix.GraphicsCore types - so the same code draws through any of the three packages. To add a scene, derive from this class
 /// and add it to <see cref="SceneCatalog" />.
 /// </summary>
 internal abstract class DemoScene : IDisposable
@@ -52,6 +52,16 @@ internal abstract class DemoScene : IDisposable
     /// <param name="seconds">The time within the scene, 0..<see cref="DurationSeconds" />.</param>
     /// <param name="rgba">Receives the frame: <see cref="DemoFrame.Width" /> x <see cref="DemoFrame.Height" /> straight-alpha RGBA pixels.</param>
     public abstract void Render(double seconds, Span<byte> rgba);
+
+    /// <summary>
+    /// For a host that draws sessions straight onto a canvas of its own - the GraphicsCore program's GPU live mode,
+    /// which renders onto the window's Graphite surface: the ONE whole-frame session that shows the scene at a time
+    /// (its time already set), or null when the scene composes its frame from several pieces (other sessions, planes,
+    /// live renders). For the session returned, <see cref="Render" /> is exactly that session's export.
+    /// </summary>
+    /// <param name="seconds">The time within the scene, 0..<see cref="DurationSeconds" />.</param>
+    /// <returns>The session, or null (the host then draws <see cref="Render" />'s frame as a picture).</returns>
+    public virtual DrawingSession GetFrameSession(double seconds) => null;
 
     /// <summary>Releases the scene's sessions.</summary>
     public virtual void Dispose()

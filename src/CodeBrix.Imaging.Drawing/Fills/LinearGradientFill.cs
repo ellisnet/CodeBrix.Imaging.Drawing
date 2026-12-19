@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
+#elif GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
 #else
 using SkiaSharp;
 #endif

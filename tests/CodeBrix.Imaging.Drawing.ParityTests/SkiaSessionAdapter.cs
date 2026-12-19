@@ -15,7 +15,11 @@ internal sealed class SkiaSessionAdapter : ISessionAdapter
     private readonly SkiaSession _session = new SkiaSession();
 
     /// <inheritdoc />
+#if GRAPHICSCORE
+    public string BackendName => "GraphicsCore";
+#else
     public string BackendName => "SkiaSharp";
+#endif
 
     /// <inheritdoc />
     public void AddLayer(string name, Color color) => _session.AddLayer(name, color);

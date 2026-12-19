@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>CodeBrix.Imaging.Drawing.GraphicsCore.Svg</AssemblyName>
+    <RootNamespace>CodeBrix.Imaging.Drawing.Svg</RootNamespace>
+    <!--
+      Everything this assembly compiles is linked: the vendored scene compiler (internal, with its doc
+      comments demoted - see src/CodeBrix.Imaging.Drawing.NoSkia.Svg/internalize-surface.sh), the
+      documented facade and its companion types, and the Skia flavour's backend. CS1591 is fixed at
+      source, never suppressed.
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!--
+      This assembly ships INSIDE the CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever
+      package (see src/CodeBrix.Imaging.Drawing.GraphicsCore.Package); it is never packed on its own.
+    -->
+    <IsPackable>false</IsPackable>
+    <!--
+      GRAPHICSCORE points the Skia flavour's backend files (and SvgTypeAliases.cs) at
+      CodeBrix.GraphicsCore.Skia instead of SkiaSharp. NOSKIA is not defined, so the shared facade
+      files pick the Skia flavour's namespaces (CodeBrix.Imaging.Drawing.Svg) - this assembly and the
+      Skia flavour's SVG assembly export the same API.
+    -->
+    <DefineConstants>$(DefineConstants);GRAPHICSCORE</DefineConstants>
+  </PropertyGroup>
+
+  <!--
+    ONE SOURCE, THREE COMPILES. Exactly what src/CodeBrix.Imaging.Drawing.Svg compiles, linked: the
+    shared SVG sources of src/CodeBrix.Imaging.Drawing.NoSkia.Svg (the same items as that project
+    links) and the Skia flavour's own SVG files (its backend, its type aliases, its
+    InternalsVisibleTo) from src/CodeBrix.Imaging.Drawing.Svg. Nothing is copied.
+  -->
+  <ItemGroup>
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\ShimSkiaSharp\**\*.cs" LinkBase="ShimSkiaSharp" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Model\**\*.cs" LinkBase="Model" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\SceneGraph\**\*.cs" LinkBase="SceneGraph" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DrawingSvg*.cs" Exclude="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DrawingSvg.Backend.cs" LinkBase="Shared" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\ImagingSvgAssetLoader.cs" Link="Shared\Rendering\ImagingSvgAssetLoader.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgFontRegistry.cs" Link="Shared\Rendering\SvgFontRegistry.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\ShimPathConverter.cs" Link="Shared\Rendering\ShimPathConverter.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgPartRenderer.cs" Link="Shared\Rendering\SvgPartRenderer.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgRecordOptions.cs" Link="Shared\Rendering\SvgRecordOptions.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgDrawnBounds.cs" Link="Shared\Rendering\SvgDrawnBounds.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\Rendering\SvgFilterPrimitiveRunner.cs" Link="Shared\Rendering\SvgFilterPrimitiveRunner.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Svg\DocumentAnimation\**\*.cs" LinkBase="Shared\DocumentAnimation" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.Svg\**\*.cs" Exclude="..\CodeBrix.Imaging.Drawing.Svg\bin\**;..\CodeBrix.Imaging.Drawing.Svg\obj\**" LinkBase="SkiaFlavour" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.340.461" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeBrix.Imaging.Drawing.GraphicsCore\CodeBrix.Imaging.Drawing.GraphicsCore.csproj" />
+  </ItemGroup>
+
+</Project>

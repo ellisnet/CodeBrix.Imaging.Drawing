@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>CodeBrix.Imaging.Drawing.GraphicsCore</AssemblyName>
+    <RootNamespace>CodeBrix.Imaging.Drawing</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!--
+      GRAPHICSCORE selects the CodeBrix.GraphicsCore stack in the shared (linked) sources: their
+      SkiaSharp using directives switch to CodeBrix.GraphicsCore.Skia, which has the same SK* types
+      (ported from SkiaSharp, the same names and members) on Skia m159 with Graphite on Dawn.
+    -->
+    <DefineConstants>$(DefineConstants);GRAPHICSCORE</DefineConstants>
+  </PropertyGroup>
+
+  <!--
+    Package / assembly version: date-stamped and auto-incrementing - identical scheme to
+    CodeBrix.Imaging.Drawing (see that project file for the full explanation).
+  -->
+  <PropertyGroup>
+    <_VersionBaseYear>2026</_VersionBaseYear>
+    <_VersionYears>$([MSBuild]::Subtract($([System.DateTime]::UtcNow.Year), $(_VersionBaseYear)))</_VersionYears>
+    <_VersionDayOfYear>$([System.DateTime]::UtcNow.DayOfYear)</_VersionDayOfYear>
+    <_VersionMinuteOfDay>$([System.Convert]::ToInt32($([System.Math]::Floor($([System.DateTime]::UtcNow.TimeOfDay.TotalMinutes)))))</_VersionMinuteOfDay>
+    <BuildVersion>1.$(_VersionYears).$(_VersionDayOfYear).$(_VersionMinuteOfDay)</BuildVersion>
+    <Version>$(BuildVersion)</Version>
+    <AssemblyVersion>$(BuildVersion)</AssemblyVersion>
+    <FileVersion>$(BuildVersion)</FileVersion>
+  </PropertyGroup>
+
+  <!--
+    This assembly is NOT packed on its own: the CodeBrix.Imaging.Drawing.GraphicsCore.Package
+    project packs this assembly TOGETHER with CodeBrix.Imaging.Drawing.GraphicsCore.Svg into the
+    single CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever package.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    The complete drawing-session API is compiled from the SAME source files as
+    CodeBrix.Imaging.Drawing - linked, not copied, exactly as CodeBrix.Imaging.Drawing.NoSkia does -
+    so there is one copy of that code in the repository. The GRAPHICSCORE symbol (above) retargets
+    their SkiaSharp using directives to CodeBrix.GraphicsCore.Skia.
+  -->
+  <ItemGroup>
+    <Compile Include="..\CodeBrix.Imaging.Drawing\**\*.cs" Exclude="..\CodeBrix.Imaging.Drawing\bin\**;..\CodeBrix.Imaging.Drawing\obj\**" LinkBase="Shared" />
+  </ItemGroup>
+
+  <!--
+    CodeBrix.GraphicsCore takes SkiaSharp's place (the managed API; the application adds the
+    platform package with the native libraries, such as CodeBrix.GraphicsCore.LinuxX64). Its version
+    is a TEMPORARY local-feed build until it is published - see MAINTAINER-README.txt, LOCAL FEED.
+  -->
+  <ItemGroup>
+    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.350.286" />
+    <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.340.453" />
+    <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
+  </ItemGroup>
+
+</Project>

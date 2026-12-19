@@ -4,6 +4,8 @@ using CodeBrix.Imaging.Drawing.Planes;
 using CodeBrix.Imaging.Drawing.Rendering;
 #if NOSKIA
 using CodeBrix.Imaging.Drawing.NoSkia;
+#elif GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
 #else
 using SkiaSharp;
 #endif

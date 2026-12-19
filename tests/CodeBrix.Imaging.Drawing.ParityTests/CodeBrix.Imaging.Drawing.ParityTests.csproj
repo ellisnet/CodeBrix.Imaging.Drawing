@@ -20,6 +20,12 @@
       reference images that the NoSkia SVG renderer is compared with.
     -->
     <PackageReference Include="CodeBrix.SkiaSvg.MitLicenseForever" Version="1.0.340.514" />
+    <!--
+      The GraphicsCore flavour's native libraries (libCodeBrixSkia, libcodebrix_harfbuzz), loaded in the
+      same process as SkiaSharp's (CodeBrix.GraphicsCore supports that). A TEMPORARY local-feed build
+      until it is published - see MAINTAINER-README.txt, LOCAL FEED.
+    -->
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.350.286" />
   </ItemGroup>
 
   <ItemGroup>
@@ -48,11 +54,21 @@
     -->
     <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.Svg\CodeBrix.Imaging.Drawing.Svg.csproj" />
     <!--
-      The two packaging projects, built (and so packed) before this suite runs, for
+      The third flavour, for the GraphicsCore-against-Skia comparisons (GraphicsCore*.cs): the
+      GraphicsCore flavour and its SVG assembly under the "graphicscore" alias - its SVG assembly
+      declares the same CodeBrix.Imaging.Drawing.Svg namespaces as the Skia flavour's, so it needs the
+      alias too. The GraphicsCore flavour against the NoSkia flavour is this whole suite again, in
+      tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests.
+    -->
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore\CodeBrix.Imaging.Drawing.GraphicsCore.csproj" Aliases="graphicscore" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore.Svg\CodeBrix.Imaging.Drawing.GraphicsCore.Svg.csproj" Aliases="graphicscore" />
+    <!--
+      The three packaging projects, built (and so packed) before this suite runs, for
       PackageContentTests; nothing of theirs is referenced.
     -->
     <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.Package\CodeBrix.Imaging.Drawing.Package.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.NoSkia.Package\CodeBrix.Imaging.Drawing.NoSkia.Package.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\CodeBrix.Imaging.Drawing.GraphicsCore.Package\CodeBrix.Imaging.Drawing.GraphicsCore.Package.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

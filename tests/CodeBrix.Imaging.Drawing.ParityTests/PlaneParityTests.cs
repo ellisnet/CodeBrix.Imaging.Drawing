@@ -83,7 +83,11 @@ public class PlaneParityTests
         string noSkiaAssembly = typeof(N.DrawingPlane).Assembly.GetName().Name;
 
         //Assert - otherwise every other test here would compare one assembly with itself
+#if GRAPHICSCORE
+        skiaAssembly.Should().Be("CodeBrix.Imaging.Drawing.GraphicsCore");
+#else
         skiaAssembly.Should().Be("CodeBrix.Imaging.Drawing");
+#endif
         noSkiaAssembly.Should().Be("CodeBrix.Imaging.Drawing.NoSkia");
     }
 

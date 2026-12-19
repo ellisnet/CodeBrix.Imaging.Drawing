@@ -8,6 +8,9 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.PixelFormats;
+#if GRAPHICSCORE
+using SkiaSharp = CodeBrix.GraphicsCore.Skia;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.Svg.Rendering; //was previously: namespace Svg.Skia;
 

@@ -1,17 +1,20 @@
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 
 CodeBrix.Imaging.Drawing is a library that provides stroke-based drawing,
-painting and highlighting functionality for SkiaSharp canvases and images.
+painting and highlighting functionality for Skia canvases (SkiaSharp's, or
+CodeBrix.GraphicsCore's) and images.
 Apart from the color-interpolation code (a port of the MIT licensed "color"
 crate), the feTurbulence reference algorithm (from the W3C SVG 1.1
 specification) and the Lottie evaluation (translated from the MIT licensed
 "velato" crate) listed below, the original CodeBrix.Imaging.Drawing assembly
-does not incorporate any third-party source code (the SVG assemblies of both
-packages carry the vendored SVG pipeline listed below). In particular, the library's
+does not incorporate any third-party source code (the SVG assemblies of all
+three packages carry the vendored SVG pipeline listed below). In particular, the library's
 drawing-primitives functionality (lines, arrows, circles, ellipses, rectangles, and
 polylines/polygons) is original code that renders through the library's
 SkiaSharp NuGet package dependency (BSD-3-Clause licensed, and consumed as
-a package - its source code is not incorporated into this repository); no
+a package - its source code is not incorporated into this repository) - or,
+in the GraphicsCore flavour, through the CodeBrix.GraphicsCore NuGet package
+dependency (likewise consumed as a package only); no
 third-party drawing or geometry source code was copied or adapted for it.
 Portions of its source code were adapted from the NuraPad application and
 the CodeBrix.Prism libraries — earlier projects authored by Jeremy Ellis —
@@ -33,8 +36,9 @@ https://github.com/ellisnet/CodeBrix.Imaging.Drawing/issues
 
 ================================================================================
 
-Both packages (CodeBrix.Imaging.Drawing.ApacheLicenseForever and
-CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever)
+All three packages (CodeBrix.Imaging.Drawing.ApacheLicenseForever,
+CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever and
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever)
 
 1. Color interpolation. The color-space mixing in
    src/CodeBrix.Imaging.Drawing/Fills/ColorMix.cs (sRGB transfer curve,
@@ -78,17 +82,20 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever)
    repository.
 
 3. Vendored SVG pipeline. The CodeBrix.Imaging.Drawing.NoSkia.Svg assembly
-   (in the NoSkia package) and the CodeBrix.Imaging.Drawing.Svg assembly (in
-   the CodeBrix.Imaging.Drawing package) both compile one copy of source code
+   (in the NoSkia package), the CodeBrix.Imaging.Drawing.Svg assembly (in
+   the CodeBrix.Imaging.Drawing package) and the
+   CodeBrix.Imaging.Drawing.GraphicsCore.Svg assembly (in the GraphicsCore
+   package) all compile one copy of source code
    vendored from the CodeBrix.SkiaSvg library (MIT license, authored by
    Jeremy Ellis), which is itself a derivative of the Svg.Skia project (MIT
    license, Copyright (c) Wiesław Šoltés;
    https://github.com/wieslawsoltes/Svg.Skia), including its ShimSkiaSharp
    display-list model and Svg.Model scene compiler. The CodeBrix.Imaging.Drawing.Svg
    assembly's SkiaSharp backend is adapted from CodeBrix.SkiaSvg's SkiaModel
-   (same lineage). See src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt
+   (same lineage); the CodeBrix.Imaging.Drawing.GraphicsCore.Svg assembly
+   compiles that same backend file against CodeBrix.GraphicsCore. See src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt
    for the complete carried-forward notices. The SVG parsing dependency of
-   both packages, CodeBrix.SvgParse.MsplLicenseForever (Microsoft Public
+   all three packages, CodeBrix.SvgParse.MsplLicenseForever (Microsoft Public
    License, from the SVG.NET lineage), is consumed as a NuGet package only -
    its source code is not incorporated into this repository.
 
@@ -248,7 +255,7 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever package)
    tile sampler, and the DrawingPicture display-list model and its visitor -
    all of which are original to this repository.
 
-2. Vendored SVG pipeline: see item 3 of the section for both packages.
+2. Vendored SVG pipeline: see item 3 of the section for all three packages.
 
 3. Test assets. The test suites include the Open Sans Regular font
    (tests/SvgAssets/Fonts/OpenSans-Regular.ttf), licensed under the SIL
@@ -260,7 +267,7 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever package)
    Project Authors), licensed under the SIL Open Font License 1.1 (see
    tests/SvgAssets/Fonts/OFL-Roboto.txt). It is a TEST-ONLY asset, used
    because it carries kerning data, to test kerning and text layout. It is
-   not shipped in either package.
+   not shipped in any package.
 
    They also include the variable Roboto font
    (tests/SvgAssets/Fonts/Roboto.ttf, Copyright 2011 The Roboto Project
@@ -268,11 +275,35 @@ CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever package)
    text, tests/SvgAssets/Fonts/OFL-Roboto.txt, sits beside it). Font and
    licence come from the CodeBrix.Platform.Fonts.Roboto repository, the font
    byte for byte. It is a TEST-ONLY asset, used to test variable fonts
-   (weight and width axes), and is not shipped in either package.
+   (weight and width axes), and is not shipped in any package.
 
 ================================================================================
 
-Sample applications (under samples/; not shipped in either package)
+The CodeBrix.Imaging.Drawing.GraphicsCore and
+CodeBrix.Imaging.Drawing.GraphicsCore.Svg assemblies (shipped together in the
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever package)
+
+1. CodeBrix.GraphicsCore dependency. These assemblies are compiled from the
+   same source files as the CodeBrix.Imaging.Drawing package's two
+   assemblies (linked, with a compile symbol that switches their SkiaSharp
+   using directives), and draw through CodeBrix.GraphicsCore, consumed as
+   the NuGet package CodeBrix.GraphicsCore.ApacheLicenseForever (license
+   expression Apache-2.0 AND BSD-3-Clause, authored by Jeremy Ellis; its
+   drawing API is ported from SkiaSharp (MIT), its native libraries - in
+   separate platform packages the application adds - are built from Skia
+   (BSD-3-Clause), Dawn and their dependencies; those packages carry the
+   full notices). It is consumed as a package only - no source code of it,
+   of SkiaSharp or of Skia is incorporated into this repository.
+
+2. Vendored SVG pipeline: see item 3 of the section for all three packages.
+
+3. Test assets: the test suites' assets are those listed for the NoSkia
+   package above (the GraphicsCore suites link the same test sources and
+   read the same committed files).
+
+================================================================================
+
+Sample applications (under samples/; not shipped in any package)
 
 The VenusRosetteAnimation, AnimationDemoApp and AutumnAviana samples bundle
 the Roboto Regular font (samples/VenusRosetteAnimation/assets/Fonts/

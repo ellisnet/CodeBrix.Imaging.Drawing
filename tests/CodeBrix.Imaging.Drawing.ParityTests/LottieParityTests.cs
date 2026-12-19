@@ -15,7 +15,11 @@ using CodeBrix.Imaging.Drawing.TestSupport;
 using CodeBrix.Imaging.Formats.Png;
 using CodeBrix.Imaging.PixelFormats;
 using SilverAssertions;
+#if GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
+#else
 using SkiaSharp;
+#endif
 using Xunit;
 using NCanvas = noskia::CodeBrix.Imaging.Drawing.NoSkia;
 using NImages = noskia::CodeBrix.Imaging.Drawing.Images;

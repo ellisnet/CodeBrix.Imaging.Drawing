@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Drawing.Svg.Rendering;
+#if GRAPHICSCORE
+using SkiaSharp = CodeBrix.GraphicsCore.Skia;
+#endif
 
 namespace CodeBrix.Imaging.Drawing.Svg;
 

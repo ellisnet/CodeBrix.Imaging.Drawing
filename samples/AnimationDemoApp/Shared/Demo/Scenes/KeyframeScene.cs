@@ -106,6 +106,13 @@ internal sealed class KeyframeScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     private static float LaneY(int lane) => LaneTop + (lane * LaneGap);

@@ -77,6 +77,13 @@ internal sealed class TimeKeyScene : DemoScene
     }
 
     /// <inheritdoc />
+    public override DrawingSession GetFrameSession(double seconds)
+    {
+        session.Time = seconds;
+        return session;
+    }
+
+    /// <inheritdoc />
     public override void Dispose() => session.Dispose();
 
     //The two ends of the thread drawn at a time: two points circling the centre at different speeds
