@@ -54,7 +54,7 @@
   -->
   <ItemGroup>
     <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.350.286" />
-    <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.340.453" />
+    <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.354.1340" />
     <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
   </ItemGroup>
 
