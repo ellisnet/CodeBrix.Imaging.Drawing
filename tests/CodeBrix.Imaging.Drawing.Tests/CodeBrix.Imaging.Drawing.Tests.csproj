@@ -51,6 +51,7 @@
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgFilterPrimitivesTests.cs" Link="Svg\DrawingSvgFilterPrimitivesTests.cs" />
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgReferenceCycleTests.cs" Link="Svg\DrawingSvgReferenceCycleTests.cs" />
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgElementAttributesTests.cs" Link="Svg\SvgElementAttributesTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFontTextRendererTests.cs" Link="Svg\SvgFontTextRendererTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

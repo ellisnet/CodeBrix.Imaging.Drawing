@@ -15,11 +15,13 @@ using CodeBrix.Imaging.Drawing.Svg.Rendering;
 namespace CodeBrix.Imaging.Drawing.Tests.Svg;
 
 /// <summary>
-/// Covers the restore of an element's attribute after a document animation's override ends: the
-/// stored value goes back (or the attribute is removed again when the element did not set it), and
-/// so does the state of a typed property that keeps a backing field besides the attribute
-/// collection - the geometry of circle, ellipse, rect and line - which the collection alone left
-/// at the animated value.
+/// Covers the restore of an element's attribute after a document animation's override ends - the
+/// <see cref="SvgElement.CaptureAttribute(string)"/> snapshot the document animation takes before
+/// its first override and the <see cref="SvgElement.RestoreAttribute(SvgAttributeSnapshot)"/> it
+/// puts back afterwards: the stored value goes back (or the attribute is removed again when the
+/// element did not set it), and so does the state of a typed property that keeps a backing field
+/// besides the attribute collection - the geometry of circle, ellipse, rect and line - which the
+/// collection alone left at the animated value.
 /// </summary>
 public class SvgElementAttributesTests
 {
@@ -55,12 +57,12 @@ public class SvgElementAttributesTests
         //Arrange
         SvgElement element = Element(id);
         element.TryGetAttribute(name, out string before).Should().BeTrue();
-        SvgAttributeOriginal original = SvgElementAttributes.Read(element, name);
+        SvgAttributeSnapshot original = element.CaptureAttribute(name);
 
         //Act
         element.TrySetAnimationValue(name, "77");
         float animated = Unit(element, name).Value;
-        SvgElementAttributes.Restore(element, name, original);
+        element.RestoreAttribute(original);
 
         //Assert
         animated.Should().Be(77f);
@@ -79,15 +81,15 @@ public class SvgElementAttributesTests
         //Arrange
         SvgElement element = Element(id);
         element.TryGetAttribute(name, out _).Should().BeFalse();
-        SvgAttributeOriginal original = SvgElementAttributes.Read(element, name);
+        SvgAttributeSnapshot original = element.CaptureAttribute(name);
 
         //Act
         element.TrySetAnimationValue(name, "33");
         float animated = Unit(element, name).Value;
-        SvgElementAttributes.Restore(element, name, original);
+        element.RestoreAttribute(original);
 
         //Assert
-        original.Present.Should().BeFalse();
+        original.IsPresent.Should().BeFalse();
         animated.Should().Be(33f);
         Unit(element, name).Value.Should().Be(0f);
         element.TryGetAttribute(name, out _).Should().BeFalse();
@@ -98,11 +100,11 @@ public class SvgElementAttributesTests
     {
         //Arrange - ry is not set, so it reports rx's value
         SvgElement element = Element("rect");
-        SvgAttributeOriginal original = SvgElementAttributes.Read(element, "ry");
+        SvgAttributeSnapshot original = element.CaptureAttribute("ry");
 
         //Act
         element.TrySetAnimationValue("ry", "9");
-        SvgElementAttributes.Restore(element, "ry", original);
+        element.RestoreAttribute(original);
 
         //Assert
         Unit(element, "ry").Value.Should().Be(4f);
@@ -116,11 +118,11 @@ public class SvgElementAttributesTests
         //Arrange
         var element = (SvgCircle)Element("circle");
         SvgPaintServer fill = element.Fill;
-        SvgAttributeOriginal original = SvgElementAttributes.Read(element, "fill");
+        SvgAttributeSnapshot original = element.CaptureAttribute("fill");
 
         //Act
         element.TrySetAnimationValue("fill", "#00ff00");
-        SvgElementAttributes.Restore(element, "fill", original);
+        element.RestoreAttribute(original);
 
         //Assert
         element.Fill.Should().BeSameAs(fill);
@@ -131,12 +133,12 @@ public class SvgElementAttributesTests
     {
         //Arrange
         SvgElement element = Element("rect");
-        SvgAttributeOriginal original = SvgElementAttributes.Read(element, "stroke");
+        SvgAttributeSnapshot original = element.CaptureAttribute("stroke");
 
         //Act
         element.TrySetAnimationValue("stroke", "#0000ff");
         bool whileAnimated = element.TryGetAttribute("stroke", out _);
-        SvgElementAttributes.Restore(element, "stroke", original);
+        element.RestoreAttribute(original);
 
         //Assert
         whileAnimated.Should().BeTrue();

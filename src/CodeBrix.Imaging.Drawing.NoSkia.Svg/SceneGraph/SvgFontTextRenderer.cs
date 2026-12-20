@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -367,7 +368,7 @@ internal static class SvgFontTextRenderer
                     continue;
                 }
 
-                var font = document.GetElementById<SvgFont>(uri);
+                var font = TryGetSvgFont(document, uri);
                 var metricsFace = font?.Children.OfType<SvgFontFace>().FirstOrDefault();
                 if (font is null || metricsFace is null)
                 {
@@ -404,7 +405,7 @@ internal static class SvgFontTextRenderer
                         continue;
                     }
 
-                    var font = document.GetElementById<SvgFont>(cssFace.SourceUri);
+                    var font = TryGetSvgFont(document, cssFace.SourceUri);
                     var metricsFace = font?.Children.OfType<SvgFontFace>().FirstOrDefault();
                     if (font is null || metricsFace is null)
                     {
@@ -413,6 +414,24 @@ internal static class SvgFontTextRenderer
 
                     AddEntry(new SvgFontEntry(_nextOrder++, font, metricsFace, cssFace));
                 }
+            }
+        }
+
+        // A font-face-uri or CSS src naming another document that cannot be read (missing, no access) is an unusable
+        // font source, as in a browser: the text falls back to the next font instead of failing the whole document.
+        private static SvgFont TryGetSvgFont(SvgDocument document, Uri uri)
+        {
+            try
+            {
+                return document.GetElementById<SvgFont>(uri);
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
             }
         }
 

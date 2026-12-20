@@ -36,7 +36,10 @@ internal sealed class SvgDocumentAnimation
     private readonly SvgDocument _document;
     private readonly ImagingSvgAssetLoader _assetLoader;
     private readonly Dictionary<string, Dictionary<string, string>> _applied = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Id, string Attribute), SvgAttributeOriginal> _originals = new();
+    //The document's own value of each overridden attribute, captured before the first override and
+    //  put back exactly (the typed value, its absence, and any backing-field geometry) when the
+    //  animation stops writing it
+    private readonly Dictionary<(string Id, string Attribute), SvgAttributeSnapshot> _originals = new();
     private double? _duration;
     private bool _durationKnown;
 
@@ -291,7 +294,7 @@ internal sealed class SvgDocumentAnimation
                 if (element == null) { break; }
                 if (!_originals.ContainsKey((id, name)))
                 {
-                    _originals[(id, name)] = SvgElementAttributes.Read(element, name);
+                    _originals[(id, name)] = element.CaptureAttribute(name);
                 }
                 if (now != null)
                 {
@@ -299,7 +302,7 @@ internal sealed class SvgDocumentAnimation
                 }
                 else
                 {
-                    SvgElementAttributes.Restore(element, name, _originals[(id, name)]);
+                    element.RestoreAttribute(_originals[(id, name)]);
                 }
                 if (!changedByElement.TryGetValue(id, out List<string> list)) { changedByElement[id] = list = new List<string>(); }
                 list.Add(name);

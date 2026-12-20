@@ -99,7 +99,7 @@ public class PackageContentTests
             "CodeBrix.Imaging.ApacheLicenseForever", "CodeBrix.PolygonTools.MitLicenseForever",
             "CodeBrix.SvgParse.MsplLicenseForever", "SkiaSharp");
         dependencies["SkiaSharp"].Should().Be("4.159.0");
-        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.340.461");
+        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.353.1380");
         entries.Any(entry => entry.Contains("HarfBuzz", StringComparison.OrdinalIgnoreCase)).Should().BeFalse();
         dependencies.Keys.Any(id => id.Contains("HarfBuzz", StringComparison.OrdinalIgnoreCase)).Should().BeFalse();
     }
@@ -115,7 +115,7 @@ public class PackageContentTests
 
         //Assert
         entries.Should().Contain("lib/net10.0/CodeBrix.Imaging.Drawing.NoSkia.dll", "lib/net10.0/CodeBrix.Imaging.Drawing.NoSkia.Svg.dll");
-        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.340.461");
+        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.353.1380");
         dependencies.Keys.Any(id => id.Contains("Skia", StringComparison.OrdinalIgnoreCase)
             || id.Contains("HarfBuzz", StringComparison.OrdinalIgnoreCase)).Should().BeFalse();
     }
@@ -138,7 +138,7 @@ public class PackageContentTests
         dependencies.Keys.OrderBy(id => id, StringComparer.Ordinal).Should().Equal(
             "CodeBrix.GraphicsCore.ApacheLicenseForever", "CodeBrix.Imaging.ApacheLicenseForever",
             "CodeBrix.PolygonTools.MitLicenseForever", "CodeBrix.SvgParse.MsplLicenseForever");
-        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.340.461");
+        dependencies["CodeBrix.SvgParse.MsplLicenseForever"].Should().Be("1.0.353.1380");
     }
 
     [Fact]

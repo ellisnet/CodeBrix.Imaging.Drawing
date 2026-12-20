@@ -18,16 +18,14 @@ consumer never meets a Skia-named type or a Skia mention in its documentation, a
 emits documentation entries for internal types too.
 
 ONE SMALL SET OF LINES DEPARTS FROM UPSTREAM: CodeBrix.SvgParse grants its internals only to the
-CodeBrix.SkiaSvg assembly, so each use of an SvgParse internal member goes through
-SceneGraph/SvgParseInternalsShim.cs (this repository's own file) and is marked with a
-"// Vendoring change:" comment.
+CodeBrix.SkiaSvg assembly, so each use of an SvgParse internal member is replaced - the
+SvgElement._parent field by the public SvgElement.SetDetachedParent, the SvgElement.Attributes
+property through SceneGraph/SvgParseInternalsShim.cs (this repository's own file) - and is marked
+with a "// Vendoring change:" comment.
 
 VENDORED STATE: CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg folders ShimSkiaSharp, Model and SceneGraph
-at commit 555d6aa, plus that repository's uncommitted fixes of 2026-12-01 (SVG filter compiler gaps
-and reference-cycle guards) in ShimSkiaSharp/SKImageFilter.cs, Model/Services/FilterEffectsService.cs,
-Model/Services/SvgPatternPaintStateResolver.cs, SceneGraph/SvgSceneFilterContext.cs,
-SceneGraph/SvgSceneReferenceGuard.cs, SceneGraph/SvgScenePaintingService.cs and
-SceneGraph/SvgSceneCompiler.cs. (To be replaced by the commit id once those fixes are committed.)
+at commit 207c4cd (which includes the SVG filter compiler gaps and reference-cycle guards committed
+in 0f2f546, and the missing-external-SVG-font fallback in SceneGraph/SvgFontTextRenderer.cs).
 
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 

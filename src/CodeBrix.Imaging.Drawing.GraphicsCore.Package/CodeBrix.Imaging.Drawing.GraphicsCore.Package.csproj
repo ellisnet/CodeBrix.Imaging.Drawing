@@ -76,7 +76,7 @@
     <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.350.286" />
     <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.340.453" />
     <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
-    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.340.461" />
+    <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.353.1380" />
   </ItemGroup>
 
   <Target Name="IncludeGraphicsCoreAssembliesInPackage" DependsOnTargets="ResolveReferences">

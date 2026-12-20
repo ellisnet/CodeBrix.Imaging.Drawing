@@ -1625,10 +1625,7 @@ internal static class SvgSceneCompiler
 
     private static T WithTemporaryParent<T>(SvgElement element, SvgElement temporaryParent, Func<T> factory)
     {
-        // Vendoring change: SvgElement.WithTemporaryParent is internal to CodeBrix.SvgParse
-        // (InternalsVisibleTo covers only the original CodeBrix.SkiaSvg assembly), so the
-        // equivalent reflection-based shim in SvgParseInternalsShim.cs is used instead.
-        return SvgParseInternals.WithTemporaryParent(element, temporaryParent, factory);
+        return element.WithTemporaryParent(temporaryParent, factory);
     }
 
     private static void AppendDirectMarkers(

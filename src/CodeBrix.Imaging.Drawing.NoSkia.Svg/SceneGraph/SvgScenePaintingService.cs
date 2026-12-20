@@ -452,8 +452,8 @@ internal static class SvgScenePaintingService
         // original gradient's ancestors; the copy is not added to the document.
         // Vendoring change: SvgElement._parent is internal to CodeBrix.SvgParse
         // (InternalsVisibleTo covers only the original CodeBrix.SkiaSvg assembly), so the
-        // field is set through the reflection shim in SvgParseInternalsShim.cs instead.
-        SvgParseInternals.SetParent(flattened, svgGradientServer.Parent);
+        // parent is set through the public SvgElement.SetDetachedParent instead.
+        flattened.SetDetachedParent(svgGradientServer.Parent);
         return flattened;
     }
 

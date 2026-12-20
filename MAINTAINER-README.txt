@@ -510,23 +510,6 @@ BUILDING
   local folder holding this build's .nupkg files. The repository's
   nuget.config adds exactly one extra source, the TEMPORARY local feed of
   LOCAL FEED below; never add another.
-- PENDING SVGPARSE REPLACEMENTS: two reflection workarounds stand in for
-  public CodeBrix.SvgParse API that exists in that library's source but is
-  not yet in the pinned (published) package. Once a CodeBrix.SvgParse with it
-  is published and pinned in both SVG projects:
-  (1) delete src/CodeBrix.Imaging.Drawing.NoSkia.Svg/DocumentAnimation/
-      SvgElementAttributes.cs and, in SvgDocumentAnimation.Apply, keep
-      element.CaptureAttribute(name) snapshots in _originals and put them
-      back with element.RestoreAttribute(snapshot) (the snapshot restores
-      backing-field geometry too; keep SvgElementAttributesTests, retargeted
-      at the snapshot calls);
-  (2) in SceneGraph/SvgParseInternalsShim.cs, replace WithTemporaryParent by
-      the public SvgElement.WithTemporaryParent and SetParent by
-      SvgElement.SetDetachedParent at their "Vendoring change:" call sites,
-      then drop the _parent field reflection (GetAttributes stays until the
-      vendored GetAcyclicGradient no longer needs the collection).
-  Both workaround sites carry a comment saying so. Re-run the trimmed
-  publish check (NOTES, TRIMMING) afterwards.
 - The Windows-only solution needs Windows build tooling for the sample's
   native WinUI 3 head; the src projects and the test projects build
   everywhere.
@@ -549,7 +532,8 @@ Five test projects, plus a folder of linked helper sources:
       replacements and variable instances), DrawingSvgAnimationTests,
       DrawingSvgDocumentAnimationTests, DrawingSvgAdditionsTests,
       SvgAdditionsReferenceTests, SvgFilterReferenceTests,
-      DrawingSvgFilterPrimitivesTests, DrawingSvgReferenceCycleTests) and runs them against
+      DrawingSvgFilterPrimitivesTests, DrawingSvgReferenceCycleTests,
+      SvgElementAttributesTests, SvgFontTextRendererTests) and runs them against
       the Skia flavour's SVG assembly - the committed reference images
       included. Their Drawing* engine names resolve through
       TestSupport/SvgTestTypeAliases.cs (empty under NOSKIA); their NOSKIA
@@ -580,6 +564,10 @@ Five test projects, plus a folder of linked helper sources:
           compiler's reference guard and the gradient chain walk are in
           place, so a regression fails an assertion instead of overflowing
           the stack, and renders under a time limit),
+          SvgElementAttributesTests (an animated attribute put back after
+          its override ends), SvgFontTextRendererTests (a font-face-uri or
+          CSS @font-face src naming a missing document falls back to the
+          next font instead of failing the load),
           NoSkiaFontRegistryTests (the obsolete earlier name still compiles
           and works - the one place the repository uses it, under a local
           pragma)
@@ -1120,26 +1108,27 @@ sync with anything below that changes.
        and SkiaSvgModel. SvgFlavourParityTests catches a backend that drifted.
     5. CodeBrix.SvgParse grants its internals only to the CodeBrix.SkiaSvg
        assembly, so upstream code that uses an SvgParse internal (the
-       SvgElement._parent field, SvgElement.Attributes, WithTemporaryParent)
-       does not compile here. Re-apply this repository's own lines: each such
-       use goes through SceneGraph/SvgParseInternalsShim.cs, with a
-       "// Vendoring change:" comment above it (grep for it to find them all).
-       Those comments and the shim file are the ONLY departures from upstream
-       besides the namespace rename and the internalize pass.
+       SvgElement._parent field, SvgElement.Attributes) does not compile
+       here. Re-apply this repository's own lines, each with a
+       "// Vendoring change:" comment above it (grep for it to find them
+       all): an assignment to _parent becomes the public
+       SvgElement.SetDetachedParent, and a use of Attributes goes through
+       SceneGraph/SvgParseInternalsShim.cs (SvgParseInternals.GetAttributes,
+       the shim's only reflection). SvgElement.WithTemporaryParent is public
+       and needs no change. Those comments and the shim file are the ONLY
+       departures from upstream besides the namespace rename and the
+       internalize pass.
     6. Compare each vendored file with upstream modulo those three things (a
        sed of the namespace, "///" -> "//" and "^public " -> "internal ")
        before and after; only the files upstream changed should differ.
     7. Update the VENDORED STATE record below.
 
   VENDORED STATE. The vendored folders (ShimSkiaSharp/, Model/, SceneGraph/)
-  equal CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg at commit 555d6aa plus that
-  repository's uncommitted fixes of 2026-12-01 (filter compiler gaps and
-  reference-cycle guards; re-vendored files: ShimSkiaSharp/SKImageFilter.cs,
-  Model/Services/FilterEffectsService.cs,
-  Model/Services/SvgPatternPaintStateResolver.cs,
-  SceneGraph/SvgSceneFilterContext.cs, SceneGraph/SvgSceneReferenceGuard.cs,
-  SceneGraph/SvgScenePaintingService.cs, SceneGraph/SvgSceneCompiler.cs).
-  Replace this line with the commit id once those fixes are committed there.
+  equal CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg at commit 207c4cd (the filter
+  compiler gaps and reference-cycle guards are its commit 0f2f546; 207c4cd
+  adds the fallback for an SVG font in a document that cannot be read, in
+  SceneGraph/SvgFontTextRenderer.cs). Keep
+  src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt in step.
 
 - Opt-in Skia type names. src/CodeBrix.Imaging.Drawing.NoSkia.Package/build/
   CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever.props carries the
@@ -1914,12 +1903,12 @@ SvgDocument and compiled into its own scene; the loaded document, scene and
 picture are never touched. Each frame: the animations are evaluated into
 attribute text per element id; the attributes that changed since the last
 applied frame are written onto the second document (TrySetAnimationValue;
-the document's own value is put back through SvgElementAttributes, which
-reaches the attribute collection by reflection - CodeBrix.SvgParse has no
-public way to restore a typed value - and, where the typed property keeps a
-backing field besides the collection (circle, ellipse, rect and line
-geometry), drives the property's setter back to the value it reported
-before the override, so the geometry and its cached path are restored too;
+before the first override of an attribute its value is captured with
+SvgElement.CaptureAttribute, and when the animation stops writing it the
+snapshot is put back with SvgElement.RestoreAttribute - the stored typed
+value, or its absence, and, where the typed property keeps a backing field
+besides the collection (circle, ellipse, rect and line geometry), the
+property's own state, so the geometry and its cached path are restored too;
 SvgElementAttributesTests) and only those elements are recompiled
 (SvgSceneDocument.ApplyMutation, falling back to a full TryCompile when a
 mutation is refused). Inherited properties are thereby resolved by the
@@ -2029,8 +2018,8 @@ same, because it is the same source:
   input) and crop regions - under the layer's translation; without a
   translation the arithmetic is exactly the scale-only one.
 - PLATFORM: the Skia package's only Skia reference is the SkiaSharp version
-  CodeBrix.Platform locks; the SVG assembly adds CodeBrix.SvgParse (the
-  version CodeBrix.SkiaSvg is built against) and nothing else. An application
+  CodeBrix.Platform locks; the SVG assembly adds CodeBrix.SvgParse and
+  nothing else. An application
   may reference CodeBrix.SkiaSvg and the Skia package together: the vendored
   types are internal and the public SVG types live in
   CodeBrix.Imaging.Drawing.Svg. The two DRAWING packages stay either/or.
@@ -2328,17 +2317,15 @@ NOTES
   sources.
 - TRIMMING: the NoSkia package's assemblies and CodeBrix.Imaging.Drawing are
   trim-clean; the Skia flavour's SVG assembly compiles the same reflection
-  (SvgParseInternals, SvgElementAttributes) and is checked with the same recipe. A fully trimmed publish of
-  a small console app referencing the three src projects, with a
+  (SvgParseInternals) and is checked with the same recipe. A fully trimmed
+  publish of a small console app referencing the three src projects, with a
   <TrimmerRootAssembly> item for each so every type is analysed
   (PublishTrimmed=true, TrimmerSingleWarn=false, -r linux-x64), reports no
-  ILLink warnings of their own. The only reflection reaches CodeBrix.SvgParse
-  members looked up by constant names, which the trimmer sees and keeps:
-  SvgParseInternals (the SvgElement._parent field and the SvgElement.Attributes
-  property) and DocumentAnimation's SvgElementAttributes (the same property;
-  the typed properties it restores are reached through public SvgParse API);
-  an SVG using <use> renders
-  byte-identically trimmed and untrimmed. CodeBrix.PolygonTools (rooted the
+  ILLink warnings of their own. The only reflection reaches one CodeBrix.SvgParse
+  member looked up by a constant name, which the trimmer sees and keeps:
+  SvgParseInternals.GetAttributes (the SvgElement.Attributes property); an
+  SVG using <use>, a cyclic gradient, anchor text and a document animation
+  whose overrides end render byte-identically trimmed and untrimmed. CodeBrix.PolygonTools (rooted the
   same way in that check) reports no ILLink warnings either.
   CodeBrix.Imaging builds before 1.0.285.619 reported an IL2075 of their own that consumers of this package
   inherited. Re-run that trimmed publish after adding reflection.
