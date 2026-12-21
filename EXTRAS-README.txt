@@ -29,10 +29,9 @@ other samples consume the library as NuGet packages (PackageReference). To
 run one of those against unpublished library changes, build the library in
 Release (which packs the .nupkg files), copy the packages to a local folder,
 set the sample's package versions to that build's version, and restore with
-an extra --source for that folder. Never commit a path to such a folder;
-the repository's nuget.config carries only the TEMPORARY local feed that
-the GraphicsCore flavour needs (MAINTAINER-README.txt, LOCAL FEED), which
-the AnimationDemoApp.GraphicsCore project uses too.
+an extra --source for that folder. Never commit a path to such a folder:
+the repository has no nuget.config, and everything restores from
+nuget.org.
 
 THE PAINDIAGRAM SAMPLE APPLICATION (samples/PainDiagram)
 ========================================================
@@ -399,9 +398,8 @@ CodeBrix.Imaging.Drawing.ApacheLicenseForever (AnimationDemoApp.csproj)
 and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
 (AnimationDemoApp.NoSkia.csproj). AnimationDemoApp.GraphicsCore.csproj pins
 CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever,
-CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever and CodeBrix.Sdl3 from
-the TEMPORARY local feed (MAINTAINER-README.txt, LOCAL FEED) until they are
-published.
+CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever and CodeBrix.Sdl3 (at
+the version CodeBrix.GraphicsCore depends on).
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================

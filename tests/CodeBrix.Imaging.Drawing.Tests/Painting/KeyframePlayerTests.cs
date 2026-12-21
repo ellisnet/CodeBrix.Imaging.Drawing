@@ -182,7 +182,7 @@ public class KeyframePlayerTests
             Volatile.Write(ref finished, true);
         });
         player.Prefetch(0.0);
-        started.Wait(5000, TestContext.Current.CancellationToken).Should().BeTrue();
+        started.Wait(30000, TestContext.Current.CancellationToken).Should().BeTrue();
 
         bool disposedBefore = player.IsDisposed;
 

@@ -9,11 +9,11 @@ are changing this repository itself.
 
 This repository produces THREE packages that are EITHER/OR alternatives -
 they declare the same types in the same namespaces, so an application
-references exactly one of them, never two. CodeBrix.Imaging.Drawing.ApacheLicenseForever
-and its companion, CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever, are
-published on nuget.org; the third,
-CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever, is not published
-yet (it waits for CodeBrix.GraphicsCore to be published).
+references exactly one of them, never two:
+CodeBrix.Imaging.Drawing.ApacheLicenseForever, its companion
+CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever, and
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever, all three
+published on nuget.org.
 
 AGENT-README FILES (consumer documentation, one per NuGet package)
 ------------------------------------------------------------------

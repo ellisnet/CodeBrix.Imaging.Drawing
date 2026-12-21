@@ -49,11 +49,10 @@
 
   <!--
     CodeBrix.GraphicsCore takes SkiaSharp's place (the managed API; the application adds the
-    platform package with the native libraries, such as CodeBrix.GraphicsCore.LinuxX64). Its version
-    is a TEMPORARY local-feed build until it is published - see MAINTAINER-README.txt, LOCAL FEED.
+    platform package with the native libraries, such as CodeBrix.GraphicsCore.LinuxX64).
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.350.286" />
+    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.355.1098" />
     <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.354.1340" />
     <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
   </ItemGroup>

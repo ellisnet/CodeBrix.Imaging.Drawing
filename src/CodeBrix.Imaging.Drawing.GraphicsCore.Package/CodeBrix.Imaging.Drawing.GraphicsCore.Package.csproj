@@ -62,8 +62,7 @@
   <!--
     The referenced projects are folded into this package (PrivateAssets keeps them from being emitted as
     package dependencies of their own); the packages the assemblies genuinely depend on are declared
-    explicitly so consumers restore them. CodeBrix.GraphicsCore takes SkiaSharp's place (its version is a
-    TEMPORARY local-feed build until it is published - MAINTAINER-README.txt, LOCAL FEED); the platform
+    explicitly so consumers restore them. CodeBrix.GraphicsCore takes SkiaSharp's place; the platform
     package with the native libraries is the application's to add, as for any CodeBrix.GraphicsCore
     application. The SVG assembly adds CodeBrix.SvgParse and nothing else.
   -->
@@ -73,7 +72,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.350.286" />
+    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.355.1098" />
     <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.354.1340" />
     <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
     <PackageReference Include="CodeBrix.SvgParse.MsplLicenseForever" Version="1.0.353.1380" />

@@ -15,13 +15,12 @@
     The same scene code as the main application (..\Shared), built against CodeBrix.Imaging.Drawing.GraphicsCore:
     Skia m159 with the Graphite GPU renderer on WebGPU (Dawn), no SkiaSharp. The Linux x64 platform package carries
     the native libraries; CodeBrix.Sdl3 (the version CodeBrix.GraphicsCore depends on) opens the GPU live mode's
-    window. All three are TEMPORARY local-feed builds until they are published (the repository's nuget.config and
-    MAINTAINER-README.txt, LOCAL FEED).
+    window.
   -->
   <ItemGroup>
     <PackageReference Include="CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever" Version="1.0.350.315" />
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.350.286" />
-    <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.349.1398" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.354.110" />
   </ItemGroup>
 
   <ItemGroup>

@@ -9,7 +9,7 @@ namespace CodeBrix.Imaging.Drawing.Tests.Graphite;
 /// <summary>
 /// One WebGPU device (Dawn, through CodeBrix.GraphicsCore) with Skia's Graphite renderer on it, shared by the
 /// GPU tests of this suite and created on first use. Rendering is serialised (one recorder). A machine with no
-/// WebGPU adapter (no Vulkan driver) FAILS these tests - they are the reason the GraphicsCore flavour exists.
+/// WebGPU adapter (Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS) FAILS these tests - they are the reason the GraphicsCore flavour exists.
 /// </summary>
 internal static unsafe class GraphiteTestDevice
 {
@@ -76,7 +76,7 @@ internal static unsafe class GraphiteTestDevice
         var info = new RequestAdapterCallbackInfo { Mode = CallbackMode.AllowProcessEvents, Callback = &OnAdapter, Userdata1 = &result };
         WebGpu.InstanceRequestAdapter(instance, &options, info);
         while (result == 0) WebGpu.InstanceProcessEvents(instance);
-        if (result == -1) throw new InvalidOperationException("No WebGPU adapter (is a Vulkan driver installed?).");
+        if (result == -1) throw new InvalidOperationException("No WebGPU adapter (Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS).");
         return new Adapter(result);
     }
 

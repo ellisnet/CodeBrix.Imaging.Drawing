@@ -143,7 +143,13 @@ and, for each platform the application runs on, the CodeBrix.GraphicsCore
 platform package that carries the native libraries (the application adds it
 itself; nothing pulls it in):
 
-    Linux x64:   dotnet add package CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever
+    Linux x64:      dotnet add package CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever
+    Linux arm64:    dotnet add package CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever
+    Linux riscv64:  dotnet add package CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever
+    macOS arm64:    dotnet add package CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever
+    macOS x64:      dotnet add package CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever
+    Windows x64:    dotnet add package CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever
+    Windows arm64:  dotnet add package CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever
 
 - The package ID carries the ".ApacheLicenseForever" suffix - a permanent
   guarantee that this package ID will only ever be published under the
@@ -167,13 +173,14 @@ itself; nothing pulls it in):
   CodeBrix.Imaging.Drawing.GraphicsCore.Svg (the SVG renderer), both in this
   package. The assembly names differ from the other packages'; the
   namespaces and type names do not.
-- Native requirement: the CodeBrix.GraphicsCore platform package for the
-  platform (Linux x64 is the platform with natives so far). Without it the
+- Native requirement: the CodeBrix.GraphicsCore platform package for each
+  platform the application runs on (the list above). Without it the
   project compiles and fails at the first drawing call; calling
   CodeBrix.GraphicsCore.GraphicsCoreNativeLibraries.EnsureAvailable() at
   start-up names the package that is missing. Drawing on the GPU also needs
-  a Vulkan driver (libvulkan.so.1 is opened at run time); raster drawing,
-  exports and SVG do not.
+  the platform's GPU API - Vulkan on Linux (libvulkan.so.1 is opened at run
+  time), Direct3D 12 on Windows, Metal on macOS; raster drawing, exports
+  and SVG do not.
 
 WHICH ONE DO I REFERENCE
 ------------------------
@@ -424,9 +431,13 @@ scene drawn earlier on the same queue, in the swapchain texture of a window
 - with no read-back and no second graphics library; the pixels equal a
 raster render of the same session.
 
-An SDL3 window as the surface (Linux X11 or Wayland). SDL only opens the
-window; the WebGPU surface is made from its native handles (SDL never links
-Dawn):
+An SDL3 window as the surface (Linux X11 or Wayland shown here). SDL only
+opens the window; the WebGPU surface is made from its native handles (SDL
+never links Dawn). On Windows chain a SurfaceSourceWindowsHWND { Hinstance,
+Hwnd } from the SDL_PROP_WINDOW_WIN32_* properties instead; on macOS create
+the window with SDL_WINDOW_METAL and chain a SurfaceSourceMetalLayer { Layer }
+from SDL_Metal_CreateView + SDL_Metal_GetLayer (CodeBrix.GraphicsCore's
+AGENT-README has the details):
 
     using CodeBrix.GraphicsCore.Skia;
     using CodeBrix.GraphicsCore.WebGpu.Native;
@@ -5177,9 +5188,10 @@ COMMON PITFALLS TO AVOID
   package in one application makes identical types in identical namespaces
   collide - pick one.
 - Missing the CodeBrix.GraphicsCore platform package (the first drawing call
-  fails to load libCodeBrixSkia): add CodeBrix.GraphicsCore.LinuxX64 (the
-  platform with natives so far); GraphicsCoreNativeLibraries.EnsureAvailable()
-  at start-up names the missing package.
+  fails to load the CodeBrixSkia native library): add the platform package
+  for each platform the application runs on (INSTALLATION);
+  GraphicsCoreNativeLibraries.EnsureAvailable() at start-up names the
+  missing package.
 - Layer names are unique, case-sensitive and trimmed; AddLayer with a
   duplicate name throws ArgumentException.
 - The SKBitmap passed to the CreateForImage(SKBitmap, ...) factories and to
@@ -5300,7 +5312,9 @@ WHAT THIS PACKAGE DOES NOT DO
   session's CPU caches as with the other packages; on a Graphite surface the
   GPU composites them (DRAWING ON THE GPU). No SkiaSharp.Views-style
   controls, and no native libraries for platforms other than those
-  CodeBrix.GraphicsCore has platform packages for (Linux x64 so far).
+  CodeBrix.GraphicsCore has platform packages for (Linux x64, arm64 and
+  riscv64; macOS arm64 and x64; Windows x64 and arm64 - no Android, iOS or
+  browser).
 - No EXIF orientation handling when decoding photos.
 - No bitmap-brush strokes: pictures are placed as ImageShape / SpriteShape
   elements, not painted along a stroke.

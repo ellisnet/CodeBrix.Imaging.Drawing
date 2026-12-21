@@ -41,9 +41,8 @@ namespaces, so an application references exactly one of them.
                      Graphite on WebGPU / Dawn for GPU surfaces)
       Consumer guide AGENT-README-GRAPHICSCORE.txt
 
-The Skia and NoSkia packages are published on nuget.org; the GraphicsCore
-package is not yet, because it pins TEMPORARY local-feed builds (see LOCAL
-FEED below). All three carry SVG with the same API: the SVG assemblies
+All three packages are published on nuget.org. All three carry SVG with the
+same API: the SVG assemblies
 compile one copy of the scene compiler and the facade (see SVG IN BOTH
 PACKAGES below).
 
@@ -388,9 +387,10 @@ Root solutions:
   CodeBrix.Imaging.Drawing.slnx          cross-platform: every src project and
                                          every test project; builds with the plain
                                          .NET SDK on Linux/macOS/Windows (the
-                                         GraphicsCore suites RUN on Linux x64 only:
-                                         the only CodeBrix.GraphicsCore platform
-                                         package so far)
+                                         GraphicsCore suites reference every
+                                         CodeBrix.GraphicsCore platform package:
+                                         Linux x64/arm64/riscv64, macOS arm64/x64,
+                                         Windows x64/arm64)
   CodeBrix.Imaging.Drawing.Windows.slnx  a Windows-host superset that additionally
                                          carries the sample's native WinUI 3 and
                                          WPF heads
@@ -507,9 +507,9 @@ BUILDING
   solution under samples/ (EXTRAS-README.txt). Samples other than
   PainDiagram consume the library by PackageReference; to try unpublished
   library changes in one, restore it with an extra --source pointing at a
-  local folder holding this build's .nupkg files. The repository's
-  nuget.config adds exactly one extra source, the TEMPORARY local feed of
-  LOCAL FEED below; never add another.
+  local folder holding this build's .nupkg files. The repository carries no
+  nuget.config - everything restores from nuget.org - and never commits a
+  path to such a folder.
 - The Windows-only solution needs Windows build tooling for the sample's
   native WinUI 3 head; the src projects and the test projects build
   everywhere.
@@ -602,7 +602,7 @@ Five test projects, plus a folder of linked helper sources:
       THE THIRD FLAVOUR: the suite also references the GraphicsCore flavour
       and its SVG assembly under the alias "graphicscore" (its SVG assembly
       declares the Skia flavour's SVG namespaces, so it needs the alias too)
-      and the CodeBrix.GraphicsCore.LinuxX64 platform package - SkiaSharp's
+      and every CodeBrix.GraphicsCore platform package - SkiaSharp's
       and CodeBrix.GraphicsCore's natives load side by side in one process.
       GraphicsCoreFlavourParityTests.cs (with GraphicsCoreSessionAdapter and
       GraphicsCoreFrameAdapter, the adapters of the graphicscore alias)
@@ -621,11 +621,12 @@ Five test projects, plus a folder of linked helper sources:
       files that project links itself (keep that list equal to the Skia
       suite's), with GRAPHICSCORE defined (the same #elif GRAPHICSCORE
       usings as the library sources), and references the
-      CodeBrix.GraphicsCore.LinuxX64 platform package for the natives. Its
+      CodeBrix.GraphicsCore platform packages (all seven) for the natives. Its
       OWN files are under Graphite/: a session rendered straight onto a
       Graphite surface on a WebGPU (Dawn) device - as on a raster canvas, its
       live caches kept across GPU frames, SVG and Lottie elements included.
-      They need a WebGPU adapter (a Vulkan driver) and FAIL without one.
+      They need a WebGPU adapter (Vulkan on Linux, Direct3D 12 on Windows,
+      Metal on macOS) and FAIL without one.
       GRAPHITE AND RASTER IMAGES: the renderer composites its layers' cached
       bitmaps onto the target canvas as raster images, and Graphite drops a
       raster image unless the recorder was created with an image provider
@@ -977,49 +978,10 @@ the matching <None Include=...> line in the packing csproj.
 
 Publishing checklist: build the solution (which packs), confirm each .nupkg
 carries the expected AGENT-README.txt, and tag the repository with the
-version that was pushed. The GraphicsCore package cannot be published while
-it pins local-feed builds (LOCAL FEED). All three packages carry
+version that was pushed. All three packages carry
 PackageRequireLicenseAcceptance=true and the Apache-2.0 license expression;
 the ".ApacheLicenseForever" suffix on the package IDs is a permanent promise
 that those IDs are only ever published under Apache-2.0.
-
-LOCAL FEED
-==========
-
-The GraphicsCore flavour depends on CodeBrix.GraphicsCore.ApacheLicenseForever,
-and its test projects and the AnimationDemoApp.GraphicsCore sample on
-CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever (the native libraries),
-pinned to TEMPORARY packages built from the local CodeBrix.GraphicsCore
-repository: neither is on nuget.org yet. Their dependency
-CodeBrix.Sdl3.ZlibLicenseForever is a local build too (newer than the
-published one). nuget.config at the repository root adds the feed folder
-~/ClaudeHome/local-feed-codebrix-graphicscore for them; that folder exists
-only on the development machine, and NuGet fails any restore that has to
-download a package while a listed local source folder is missing (NU1301) -
-so on any other machine this repository does not restore (any flavour)
-until the folder exists or the line is gone. The
-AnimationDemoApp.GraphicsCore sample also pins this repository's own
-CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever from that feed
-(a Release pack of src/CodeBrix.Imaging.Drawing.GraphicsCore.Package, the
-.nupkg copied into the folder).
-
-Where the pins are: src/CodeBrix.Imaging.Drawing.GraphicsCore and
-src/CodeBrix.Imaging.Drawing.GraphicsCore.Package (CodeBrix.GraphicsCore);
-tests/CodeBrix.Imaging.Drawing.GraphicsCore.Tests,
-tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests,
-tests/CodeBrix.Imaging.Drawing.ParityTests and
-samples/AnimationDemoApp/AnimationDemoApp.GraphicsCore (the LinuxX64
-platform package; the sample also pins CodeBrix.Sdl3 at the version
-CodeBrix.GraphicsCore depends on, and the GraphicsCore flavour package).
-
-The publish chain is CodeBrix.Sdl3 -> CodeBrix.GraphicsCore (+ its platform
-packages) -> the GraphicsCore package of this repository -> the sample's
-pin. Once CodeBrix.GraphicsCore and its platform package are on nuget.org:
-pin the published versions in the places above, pin the published
-GraphicsCore flavour package in the sample once it is out, delete the
-local-feed line from nuget.config (and nuget.config itself if nothing is
-left in it, with its .slnx entries), delete the "TEMPORARY local-feed"
-comments above those PackageReferences, and delete this section.
 
 PROVENANCE AND VENDORED SOURCES
 ===============================
@@ -2299,7 +2261,7 @@ NOTES
   a "Solution Items" folder, and both already name the split files:
   AGENT-README-SKIA.txt, AGENT-README-NOSKIA.txt,
   AGENT-README-GRAPHICSCORE.txt, MAINTAINER-README.txt, EXTRAS-README.txt,
-  README-INDEX.txt, README.md, THIRD-PARTY-NOTICES.txt, nuget.config, LICENSE
+  README-INDEX.txt, README.md, THIRD-PARTY-NOTICES.txt, LICENSE
   and icon-codebrix-128.png (the cross-platform solution adds .gitignore and
   global.json). There is no combined AGENT-README.txt in this
   repository. Add any new root document to both lists.
