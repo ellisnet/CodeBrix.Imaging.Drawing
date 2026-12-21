@@ -2,13 +2,13 @@ using System;
 using CodeBrix.GraphicsCore.Skia;
 using CodeBrix.GraphicsCore.WebGpu.Native;
 using CodeBrix.Sdl3;
-using static CodeBrix.Sdl3.SDL3;
 
 namespace AnimationDemoApp.Gpu;
 
 /// <summary>
 /// An SDL window's swapchain on a <see cref="GpuDevice" />: a WebGPU surface made from the window's native handles
-/// (X11 display + window, or Wayland display + surface - SDL only opens the window, it never links Dawn). Each frame,
+/// (X11 display + window, Wayland display + surface, Win32 HINSTANCE + HWND, or on macOS the CAMetalLayer of the
+/// window's Metal view - SDL only opens the window, it never links Dawn). Each frame,
 /// <see cref="BeginFrame" /> wraps the swapchain texture as a Graphite <see cref="SKSurface" />, and
 /// <see cref="EndFrame" /> submits what was drawn on it and presents - no CPU frame buffer, no upload of the frame.
 /// </summary>
@@ -23,14 +23,15 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
 
     /// <summary>Creates the window's surface and configures it.</summary>
     /// <param name="gpu">The device.</param>
-    /// <param name="window">The SDL window (x11 or wayland video driver).</param>
+    /// <param name="window">The SDL window (x11, wayland, windows or cocoa video driver).</param>
+    /// <param name="metalLayer">macOS: the <c>CAMetalLayer</c> of the window's Metal view; elsewhere <see cref="IntPtr.Zero" />.</param>
     /// <param name="width">The window's width in pixels.</param>
     /// <param name="height">The window's height in pixels.</param>
     /// <exception cref="InvalidOperationException">An unsupported video driver, missing handles, or no usable surface format.</exception>
-    public GpuWindowSurface(GpuDevice gpu, SDL_Window* window, int width, int height)
+    public GpuWindowSurface(GpuDevice gpu, SDL_Window* window, IntPtr metalLayer, int width, int height)
     {
         this.gpu = gpu;
-        surface = CreateSurface(gpu.Instance, window);
+        surface = CreateSurface(gpu.Instance, window, metalLayer);
 
         // Skia's Graphite wants a non-sRGB 8-bit format (an sRGB one makes SKSurface.Create return null).
         SurfaceCapabilities capabilities = default;
@@ -152,43 +153,61 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
         frameTexture = default;
     }
 
-    //The WebGPU surface, from the native handles SDL reports for the window
-    private static Surface CreateSurface(Instance instance, SDL_Window* window)
+    //The WebGPU surface, from the native handles SDL reports for the window (on macOS, its Metal view's layer)
+    private static Surface CreateSurface(Instance instance, SDL_Window* window, IntPtr metalLayer)
     {
-        string driver = SDL_GetCurrentVideoDriver() ?? string.Empty;
-        SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+        SDLNativeWindowHandles handles = SDLNativeWindowHandles.FromWindow(window);
         SurfaceDescriptor descriptor = default;
         Surface created;
-        if (driver == "wayland")
+        switch (handles.System)
         {
-            var wayland = new SurfaceSourceWaylandSurface
+            case SDLNativeWindowSystem.Wayland:
             {
-                Display = (void*)SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, IntPtr.Zero),
-                Surface = (void*)SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, IntPtr.Zero),
-            };
-            if (wayland.Display == null || wayland.Surface == null) throw new InvalidOperationException("SDL reported no Wayland display or surface.");
-            wayland.Chain.SType = SurfaceSourceWaylandSurface.StructType;
-            descriptor.NextInChain = &wayland.Chain;
-            created = WebGpu.InstanceCreateSurface(instance, &descriptor);
-        }
-        else if (driver == "x11")
-        {
-            var xlib = new SurfaceSourceXlibWindow
+                if (!handles.IsAvailable) throw new InvalidOperationException("SDL reported no Wayland display or surface.");
+                var wayland = new SurfaceSourceWaylandSurface { Display = (void*)handles.WaylandDisplay, Surface = (void*)handles.WaylandSurface };
+                wayland.Chain.SType = SurfaceSourceWaylandSurface.StructType;
+                descriptor.NextInChain = &wayland.Chain;
+                created = WebGpu.InstanceCreateSurface(instance, &descriptor);
+                break;
+            }
+
+            case SDLNativeWindowSystem.X11:
             {
-                Display = (void*)SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, IntPtr.Zero),
-                Window = (ulong)SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0),
-            };
-            if (xlib.Display == null || xlib.Window == 0) throw new InvalidOperationException("SDL reported no X11 display or window.");
-            xlib.Chain.SType = SurfaceSourceXlibWindow.StructType;
-            descriptor.NextInChain = &xlib.Chain;
-            created = WebGpu.InstanceCreateSurface(instance, &descriptor);
-        }
-        else
-        {
-            throw new InvalidOperationException("The SDL video driver '" + driver + "' is not supported by the GPU live mode (x11 and wayland are).");
+                if (!handles.IsAvailable) throw new InvalidOperationException("SDL reported no X11 display or window.");
+                var xlib = new SurfaceSourceXlibWindow { Display = (void*)handles.X11Display, Window = (ulong)handles.X11Window };
+                xlib.Chain.SType = SurfaceSourceXlibWindow.StructType;
+                descriptor.NextInChain = &xlib.Chain;
+                created = WebGpu.InstanceCreateSurface(instance, &descriptor);
+                break;
+            }
+
+            case SDLNativeWindowSystem.Windows:
+            {
+                if (!handles.IsAvailable) throw new InvalidOperationException("SDL reported no Win32 window.");
+                var hwnd = new SurfaceSourceWindowsHWND { Hinstance = (void*)handles.Win32Instance, Hwnd = (void*)handles.Win32Hwnd };
+                hwnd.Chain.SType = SurfaceSourceWindowsHWND.StructType;
+                descriptor.NextInChain = &hwnd.Chain;
+                created = WebGpu.InstanceCreateSurface(instance, &descriptor);
+                break;
+            }
+
+            case SDLNativeWindowSystem.Cocoa:
+            {
+                // Dawn draws on the CAMetalLayer of a Metal view (SDL_Metal_CreateView), not on the NSWindow.
+                if (metalLayer == IntPtr.Zero) throw new InvalidOperationException("The window has no Metal layer.");
+                var metal = new SurfaceSourceMetalLayer { Layer = (void*)metalLayer };
+                metal.Chain.SType = SurfaceSourceMetalLayer.StructType;
+                descriptor.NextInChain = &metal.Chain;
+                created = WebGpu.InstanceCreateSurface(instance, &descriptor);
+                break;
+            }
+
+            default:
+                throw new InvalidOperationException("The SDL video driver '" + handles.VideoDriver
+                    + "' is not supported by the GPU live mode (x11, wayland, windows and cocoa are).");
         }
 
-        if (created.IsNull) throw new InvalidOperationException("WebGPU could not create a surface for the " + driver + " window.");
+        if (created.IsNull) throw new InvalidOperationException("WebGPU could not create a surface for the " + handles.VideoDriver + " window.");
         return created;
     }
 }

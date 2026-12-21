@@ -437,7 +437,8 @@ never links Dawn). On Windows chain a SurfaceSourceWindowsHWND { Hinstance,
 Hwnd } from the SDL_PROP_WINDOW_WIN32_* properties instead; on macOS create
 the window with SDL_WINDOW_METAL and chain a SurfaceSourceMetalLayer { Layer }
 from SDL_Metal_CreateView + SDL_Metal_GetLayer (CodeBrix.GraphicsCore's
-AGENT-README has the details):
+AGENT-README has the details; the AnimationDemoApp sample's
+Gpu/GpuWindowSurface.cs does all four):
 
     using CodeBrix.GraphicsCore.Skia;
     using CodeBrix.GraphicsCore.WebGpu.Native;

@@ -15,19 +15,20 @@ namespace AnimationDemoApp.Gpu;
 
 /// <summary>
 /// The GPU live mode - what only CodeBrix.Imaging.Drawing.GraphicsCore can do: an SDL3 window, a WebGPU surface made
-/// from its X11 or Wayland handles, and every frame drawn by Skia's Graphite renderer straight onto the swapchain
-/// texture on the GPU (<see cref="GpuFrame" />): scenes that are one drawing session are rendered onto the window's
-/// canvas by <see cref="DrawingSession.Render(SKCanvas, SKImageInfo, bool)" />, at the window's own resolution; the
-/// debug overlay is a session rendered on top the same way. No CPU frame buffer is uploaded for those scenes (the
-/// session's cached layer bitmaps go up as textures inside Graphite). Keys as in the main application's live view:
-/// Space pause/play, Left/Right seek 1 s (Shift: scene), Home restart, D debug overlay, Esc quit.
+/// from its native handles (X11 or Wayland on Linux, Win32 on Windows, the layer of a Metal view on macOS), and every
+/// frame drawn by Skia's Graphite renderer straight onto the swapchain texture on the GPU (<see cref="GpuFrame" />):
+/// scenes that are one drawing session are rendered onto the window's canvas by
+/// <see cref="DrawingSession.Render(SKCanvas, SKImageInfo, bool)" />, at the window's own resolution; the debug overlay
+/// is a session rendered on top the same way. No CPU frame buffer is uploaded for those scenes (the session's cached layer
+/// bitmaps go up as textures inside Graphite). Keys as in the main application's live view: Space pause/play,
+/// Left/Right seek 1 s (Shift: scene), Home restart, D debug overlay, Esc quit.
 /// </summary>
 internal static unsafe class GpuLiveWindow
 {
     /// <summary>Runs the live mode until the window is closed (or for a number of seconds).</summary>
     /// <param name="scenes">The scenes to play (comma-separated short names), or null for all.</param>
     /// <param name="seconds">Quit after this many seconds; 0 to run until closed.</param>
-    /// <param name="videoDriver">The SDL video driver to ask for ("x11" or "wayland"), or null for SDL's choice.</param>
+    /// <param name="videoDriver">The SDL video driver to ask for (on Linux "x11" or "wayland"), or null for SDL's choice.</param>
     /// <returns>The process exit code.</returns>
     public static int Run(string scenes, double seconds, string videoDriver)
     {
@@ -38,8 +39,10 @@ internal static unsafe class GpuLiveWindow
             return 1;
         }
 
-        SDL_Window* window = SDL_CreateWindow("Animation Demo - GraphicsCore on the GPU", 1280, 720,
-            SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        // On macOS the window is made Metal-ready: Dawn draws on the CAMetalLayer of a Metal view made on it.
+        SDL_WindowFlags flags = SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        if (OperatingSystem.IsMacOS()) flags |= SDL_WindowFlags.SDL_WINDOW_METAL;
+        SDL_Window* window = SDL_CreateWindow("Animation Demo - GraphicsCore on the GPU", 1280, 720, flags);
         if (window == null)
         {
             Console.Error.WriteLine("SDL_CreateWindow failed: " + SDL_GetError());
@@ -47,13 +50,22 @@ internal static unsafe class GpuLiveWindow
             return 1;
         }
 
+        IntPtr metalView = IntPtr.Zero;
         try
         {
+            IntPtr metalLayer = IntPtr.Zero;
+            if (OperatingSystem.IsMacOS())
+            {
+                metalView = SDL_Metal_CreateView(window);
+                if (metalView == IntPtr.Zero) throw new InvalidOperationException("SDL_Metal_CreateView failed: " + SDL_GetError());
+                metalLayer = SDL_Metal_GetLayer(metalView);
+            }
+
             int pixelWidth;
             int pixelHeight;
             SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight);
             using GpuDevice gpu = new GpuDevice();
-            using GpuWindowSurface swapchain = new GpuWindowSurface(gpu, window, pixelWidth, pixelHeight);
+            using GpuWindowSurface swapchain = new GpuWindowSurface(gpu, window, metalLayer, pixelWidth, pixelHeight);
             Console.WriteLine("GPU live mode: SDL video driver " + SDL_GetCurrentVideoDriver() + "; " + gpu.AdapterName + "; swapchain "
                 + swapchain.Width + "x" + swapchain.Height + " " + swapchain.Format + "; drawing with Skia Graphite on Dawn.");
             Console.WriteLine("Keys: Space pause/play, Left/Right seek 1 s (Shift: scene), Home restart, D debug overlay, Esc quit.");
@@ -67,6 +79,7 @@ internal static unsafe class GpuLiveWindow
         }
         finally
         {
+            if (metalView != IntPtr.Zero) SDL_Metal_DestroyView(metalView);
             SDL_DestroyWindow(window);
             SDL_Quit();
         }

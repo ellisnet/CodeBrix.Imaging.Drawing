@@ -24,13 +24,12 @@ namespace AnimationDemoApp;
 ///                                              #   skia, noskia and graphicscore (the default is skia,noskia)
 /// dotnet run -- --engine skia,noskia,graphicscore   # all three side by side (live, stills and sequences)
 /// </code>
-/// THE THREE PAINTERS: <c>skia</c> is this application's own drawing, with CodeBrix.Imaging.Drawing. <c>noskia</c>
-/// is the same scene code built against the completely managed package, and <c>graphicscore</c> the same scene code
-/// built against CodeBrix.Imaging.Drawing.GraphicsCore (Linux x64): one application cannot reference two of the
-/// packages, so each runs as a program of its own (the AnimationDemoApp.NoSkia and AnimationDemoApp.GraphicsCore
-/// projects) that this one starts and asks for frames - see <see cref="ProcessPainter" />. The GraphicsCore program
-/// also has a live mode of its own, drawing straight onto the GPU (see its Program.cs). The scenes are listed in
-/// Shared/Demo/SceneCatalog.cs.
+/// THE THREE PAINTERS: <c>skia</c> is this application's own drawing, with CodeBrix.Imaging.Drawing. <c>noskia</c> is
+/// the same scene code built against the completely managed package, and <c>graphicscore</c> the same scene code built
+/// against CodeBrix.Imaging.Drawing.GraphicsCore: one application cannot reference two of the packages, so each runs as
+/// a program of its own (the AnimationDemoApp.NoSkia and AnimationDemoApp.GraphicsCore projects) that this one starts
+/// and asks for frames - see <see cref="ProcessPainter" />. The GraphicsCore program also has a live mode of its own,
+/// drawing straight onto the GPU (see its Program.cs). The scenes are listed in Shared/Demo/SceneCatalog.cs.
 /// </summary>
 internal static class Program
 {

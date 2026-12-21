@@ -13,13 +13,19 @@
 
   <!--
     The same scene code as the main application (..\Shared), built against CodeBrix.Imaging.Drawing.GraphicsCore:
-    Skia m159 with the Graphite GPU renderer on WebGPU (Dawn), no SkiaSharp. The Linux x64 platform package carries
-    the native libraries; CodeBrix.Sdl3 (the version CodeBrix.GraphicsCore depends on) opens the GPU live mode's
-    window.
+    Skia m159 with the Graphite GPU renderer on WebGPU (Dawn), no SkiaSharp. The seven platform packages carry the
+    native libraries for Linux (x64, Arm64, RISC-V 64), macOS (Arm64, x64) and Windows (x64, Arm64) - the program runs
+    on any of them; CodeBrix.Sdl3 (the version CodeBrix.GraphicsCore depends on) opens the GPU live mode's window.
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever" Version="1.0.350.315" />
+    <PackageReference Include="CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever" Version="1.0.355.1290" />
     <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever" Version="1.0.355.1098" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever" Version="1.0.355.1098" />
     <PackageReference Include="CodeBrix.Sdl3.ZlibLicenseForever" Version="1.0.354.110" />
   </ItemGroup>
 

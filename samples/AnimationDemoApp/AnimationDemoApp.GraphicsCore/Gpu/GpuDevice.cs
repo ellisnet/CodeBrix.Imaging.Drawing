@@ -125,7 +125,7 @@ internal sealed unsafe class GpuDevice : IDisposable
         var info = new RequestAdapterCallbackInfo { Mode = CallbackMode.AllowProcessEvents, Callback = &OnAdapter, Userdata1 = &result };
         WebGpu.InstanceRequestAdapter(instance, &options, info);
         while (result == 0) WebGpu.InstanceProcessEvents(instance);
-        if (result == -1) throw new InvalidOperationException("No WebGPU adapter (is a Vulkan driver installed?).");
+        if (result == -1) throw new InvalidOperationException("No WebGPU adapter (Linux needs a Vulkan driver; Windows Direct3D 12; macOS Metal).");
         return new Adapter(result);
     }
 

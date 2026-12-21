@@ -10,14 +10,14 @@ namespace AnimationDemoApp;
 /// <summary>
 /// The demo scenes drawn with CodeBrix.Imaging.Drawing.GraphicsCore: the same scene code as the main application,
 /// built against the GraphicsCore flavour (Skia m159 with the Graphite GPU renderer on WebGPU / Dawn, through
-/// CodeBrix.GraphicsCore - no SkiaSharp). Linux x64.
+/// CodeBrix.GraphicsCore - no SkiaSharp). Linux (x64, Arm64, RISC-V 64), macOS (Arm64, x64) and Windows (x64, Arm64).
 /// <code>
 /// dotnet run -- 2,10,20                      # the frames at those times -> Output/stills/frame-graphicscore-*.png
 /// dotnet run -- 1,3 --scene text,fade        # only those scenes, on their own timeline
 /// dotnet run -- --serve [--scene text]       # draw frames on request (this is how the main application uses it)
 /// dotnet run -- --live                       # the GPU live mode: the scenes drawn straight onto the window's GPU
 ///                                            #   surface (Graphite on Dawn); add --scene, --seconds N (quit after N
-///                                            #   seconds) and --video-driver x11|wayland as wanted
+///                                            #   seconds) and on Linux --video-driver x11|wayland as wanted
 /// dotnet run -- --gpu-stills 2,10,20         # the GPU mode without a window: those frames drawn onto an offscreen
 ///                                            #   Graphite surface, read back -> Output/stills/frame-graphicscore-gpu-*.png
 /// </code>
@@ -26,7 +26,7 @@ namespace AnimationDemoApp;
 /// output (four bytes "RDY" + newline once ready; then one line per request - the demo time in seconds - answered
 /// with that frame as raw straight-alpha RGBA, <see cref="DemoFrame.Width" /> x <see cref="DemoFrame.Height" />; it
 /// ends when its standard input is closed). In the GPU LIVE MODE it shows what only this package can do: an SDL3
-/// window, a WebGPU surface made from the window's X11 or Wayland handles, and each scene's drawing session rendered
+/// window, a WebGPU surface made from the window's native handles (X11, Wayland, Win32 or a Metal layer), and each scene's drawing session rendered
 /// straight onto the swapchain texture through Graphite (see <see cref="GpuLiveWindow" />).
 /// </summary>
 internal static class Program

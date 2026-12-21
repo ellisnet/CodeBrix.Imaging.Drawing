@@ -250,7 +250,7 @@ with a third painter for the GraphicsCore package:
   AnimationDemoApp.NoSkia      the same scene code against the NoSkia
                                package: stills, or --serve for the main app
   AnimationDemoApp.GraphicsCore  the same scene code against the GraphicsCore
-                               package (DEMO_GRAPHICSCORE; Linux x64): stills,
+                               package (DEMO_GRAPHICSCORE): stills,
                                --serve for the main app, and a GPU live mode
                                of its own (below)
 
@@ -274,27 +274,29 @@ Wayland session SDL3 picks X11 (XWayland) unless told otherwise: set
 SDL_VIDEO_DRIVER=wayland for a native Wayland window (unset WAYLAND_DISPLAY
 or set SDL_VIDEO_DRIVER=x11 for X11).
 
-THE GPU LIVE MODE (AnimationDemoApp.GraphicsCore, Linux x64, a Vulkan
-driver): an SDL3 window, a WebGPU surface made from its X11 or Wayland
-handles (Gpu/GpuWindowSurface.cs), and every frame drawn by Skia's Graphite
-renderer on the GPU straight onto the swapchain texture (Gpu/GpuDevice.cs,
-Gpu/GpuFrame.cs). A scene that is one whole-frame drawing session
-(DemoScene.GetFrameSession) is rendered onto the window's canvas with
-DrawingSession.Render at the window's resolution; a scene that composes its
-frame from several pieces is drawn as a picture; the debug overlay (D) is a
-session rendered on top. The window title says which way the current scene
-went, and the log ends with frame counts. The session's layers are still
-rasterised into its CPU layer caches - Graphite composites them (the
-recorder uploads each raster image through its image provider) - so what the
-GPU path adds is drawing into a GPU frame on the application's own device,
-not faster rasterising. --gpu-stills draws the same frames onto an offscreen
-Graphite surface and reads them back (Output/stills/frame-graphicscore-gpu-*),
-so the GPU result can be checked without a screen.
+THE GPU LIVE MODE (AnimationDemoApp.GraphicsCore; Vulkan on Linux, Direct3D
+12 on Windows, Metal on macOS): an SDL3 window, a WebGPU surface made from
+its native handles - X11 or Wayland on Linux, Win32 on Windows, the
+CAMetalLayer of a Metal view on macOS (Gpu/GpuWindowSurface.cs) - and every
+frame drawn by Skia's Graphite renderer on the GPU straight onto the
+swapchain texture (Gpu/GpuDevice.cs, Gpu/GpuFrame.cs). A scene that is one
+whole-frame drawing session (DemoScene.GetFrameSession) is rendered onto the
+window's canvas with DrawingSession.Render at the window's resolution; a
+scene that composes its frame from several pieces is drawn as a picture; the
+debug overlay (D) is a session rendered on top. The window title says which
+way the current scene went, and the log ends with frame counts. The
+session's layers are still rasterised into its CPU layer caches - Graphite
+composites them (the recorder uploads each raster image through its image
+provider) - so what the GPU path adds is drawing into a GPU frame on the
+application's own device, not faster rasterising. --gpu-stills draws the
+same frames onto an offscreen Graphite surface and reads them back
+(Output/stills/frame-graphicscore-gpu-*), so the GPU result can be checked
+without a screen.
 
     cd AnimationDemoApp/bin/Debug/net10.0/graphicscore      # after building the solution
     dotnet AnimationDemoApp.GraphicsCore.dll --live          # SDL3's choice of video driver
-    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver wayland --seconds 10
-    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver x11 --scene water,lottie
+    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver wayland --seconds 10   # Linux
+    dotnet AnimationDemoApp.GraphicsCore.dll --live --video-driver x11 --scene water,lottie # Linux
     dotnet AnimationDemoApp.GraphicsCore.dll --gpu-stills 5,20
 
 Keys in the live window: Space pause/play, Left/Right seek one second (with
@@ -397,9 +399,10 @@ PACKAGES: the sample pins the drawing packages it consumes from nuget.org:
 CodeBrix.Imaging.Drawing.ApacheLicenseForever (AnimationDemoApp.csproj)
 and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
 (AnimationDemoApp.NoSkia.csproj). AnimationDemoApp.GraphicsCore.csproj pins
-CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever,
-CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever and CodeBrix.Sdl3 (at
-the version CodeBrix.GraphicsCore depends on).
+CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever, all seven
+CodeBrix.GraphicsCore platform packages (Linux x64, Arm64 and RISC-V 64;
+macOS Arm64 and x64; Windows x64 and Arm64 - so it runs on all of them) and
+CodeBrix.Sdl3 (at the version CodeBrix.GraphicsCore depends on).
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================
