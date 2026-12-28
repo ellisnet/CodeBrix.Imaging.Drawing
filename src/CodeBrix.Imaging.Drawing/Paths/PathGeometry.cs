@@ -996,6 +996,20 @@ public sealed class PathGeometry
     /// <returns>A new path.</returns>
     public DrawingPath ToDrawingPath() => ToBackendPath();
 #else
+#if GRAPHICSCORE
+    /// <summary>
+    /// Reads a CodeBrix.GraphicsCore path: its moves, lines, quadratic, conic (converted to quadratic
+    /// curves) and cubic curves and closes, and its fill type (inverse fill types read as their
+    /// plain counterparts).
+    /// </summary>
+    /// <param name="path">The path to read.</param>
+    /// <returns>The equivalent geometry.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    public static PathGeometry FromGfxPath(GfxPath path) => FromSkiaPath(path);
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal static PathGeometry FromSkiaPath(SKPath path)
+#else
     /// <summary>
     /// Reads a SkiaSharp path: its moves, lines, quadratic, conic (converted to quadratic
     /// curves) and cubic curves and closes, and its fill type (inverse fill types read as their
@@ -1005,6 +1019,7 @@ public sealed class PathGeometry
     /// <returns>The equivalent geometry.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     public static PathGeometry FromSkiaPath(SKPath path)
+#endif
     {
         if (path == null) { throw new ArgumentNullException(nameof(path)); }
         var builder = new PathGeometryBuilder
@@ -1036,9 +1051,15 @@ public sealed class PathGeometry
         return builder.Build();
     }
 
+#if GRAPHICSCORE
+    /// <summary>Builds a CodeBrix.GraphicsCore path holding this geometry (the caller disposes it).</summary>
+    /// <returns>A new path.</returns>
+    public GfxPath ToGfxPath() => ToBackendPath();
+#else
     /// <summary>Builds a SkiaSharp path holding this geometry (the caller disposes it).</summary>
     /// <returns>A new path.</returns>
     public SKPath ToSkiaPath() => ToBackendPath();
+#endif
 #endif
 
     //The backend path this library draws: every contour, with its closing, and the fill rule

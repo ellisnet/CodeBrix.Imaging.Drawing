@@ -27,8 +27,8 @@ namespace CodeBrix.Imaging.Drawing.ParityTests;
 /// The third leg of the three-way parity: the GraphicsCore flavour (CodeBrix.Imaging.Drawing.GraphicsCore,
 /// alias <c>graphicscore</c>) against the Skia flavour (alias <c>skia</c>), in one process. The two compile
 /// the SAME sources against two builds of Skia m159 (SkiaSharp's natives and CodeBrix.GraphicsCore's), so
-/// they must export the same API and draw the same pictures - sessions, frames, masks, every SVG sample and
-/// every Lottie document - within the ordinary image tolerance and, measured on Linux x64, byte for byte
+/// they must export the same API (apart from the names of <see cref="GraphicsCoreNames" />) and draw the same
+/// pictures - sessions, frames, masks, every SVG sample and every Lottie document - within the ordinary image tolerance and, measured on Linux x64, byte for byte
 /// (<see cref="AssertSame" /> checks both). The GraphicsCore flavour against the NoSkia flavour is the
 /// whole parity suite again: tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests.
 /// </summary>
@@ -40,6 +40,31 @@ public class GraphicsCoreFlavourParityTests
     {
         "basics", "masks-mattes", "not-drawn", "repeater", "solid-image", "features-transforms", "features-shapes",
         "features-gradients", "features-trim-repeater", "features-masks-mattes", "features-keyframes-image",
+    };
+
+    //The public members whose names differ between the two flavours: what the Skia flavour names after
+    //  SkiaSharp's types, the GraphicsCore flavour names after CodeBrix.GraphicsCore's Gfx types. The
+    //  signatures are the same, and nothing else differs
+    private static readonly Dictionary<string, string> GraphicsCoreNames = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["ToGfxColor"] = "ToSKColor",
+        ["ToGfxPoint"] = "ToSKPoint",
+        ["ToGfxPointI"] = "ToSKPointI",
+        ["ToGfxRect"] = "ToSKRect",
+        ["ToGfxSize"] = "ToSKSize",
+        ["ToGfxSizeI"] = "ToSKSizeI",
+        ["ToGfxPath"] = "ToSkiaPath",
+        ["FromGfxPath"] = "FromSkiaPath",
+        ["FromGfxBitmap"] = "FromSkiaBitmap",
+        ["GetBackgroundFillColorAsGfx"] = "GetBackgroundFillColorAsSkia",
+        ["GetCalibrationSizeAsGfx"] = "GetCalibrationSizeAsSkia",
+        ["GetColorAsGfx"] = "GetColorAsSkia",
+        ["GetDefaultCalibrationSizeAsGfx"] = "GetDefaultCalibrationSizeAsSkia",
+        ["GetDefaultExportSizeAsGfx"] = "GetDefaultExportSizeAsSkia",
+        ["GetLastCanvasSizeAsGfx"] = "GetLastCanvasSizeAsSkia",
+        ["GetLastDrawingRectAsGfx"] = "GetLastDrawingRectAsSkia",
+        ["GetPointsAsGfx"] = "GetPointsAsSkia",
+        ["GetSurfaceClearColorAsGfx"] = "GetSurfaceClearColorAsSkia",
     };
 
     //The ordinary image tolerance, and then the stronger statement: the two builds of Skia rasterise alike
@@ -55,7 +80,7 @@ public class GraphicsCoreFlavourParityTests
     {
         //Arrange
         MethodInfo skiaRender = typeof(SSession).GetMethods().First(m => m.Name == "Render" && m.GetParameters()[0].ParameterType.Name == "SKCanvas");
-        MethodInfo graphicsCoreRender = typeof(GSession).GetMethods().First(m => m.Name == "Render" && m.GetParameters()[0].ParameterType.Name == "SKCanvas");
+        MethodInfo graphicsCoreRender = typeof(GSession).GetMethods().First(m => m.Name == "Render" && m.GetParameters()[0].ParameterType.Name == "GfxCanvas");
 
         //Act
         Type skiaCanvas = skiaRender.GetParameters()[0].ParameterType;
@@ -68,7 +93,7 @@ public class GraphicsCoreFlavourParityTests
         typeof(GSvg.DrawingSvg).Assembly.GetName().Name.Should().Be("CodeBrix.Imaging.Drawing.GraphicsCore.Svg");
         skiaCanvas.FullName.Should().Be("SkiaSharp.SKCanvas");
         skiaCanvas.Assembly.GetName().Name.Should().Be("SkiaSharp");
-        graphicsCoreCanvas.FullName.Should().Be("CodeBrix.GraphicsCore.Skia.SKCanvas");
+        graphicsCoreCanvas.FullName.Should().Be("CodeBrix.GraphicsCore.Skia.GfxCanvas");
         graphicsCoreCanvas.Assembly.GetName().Name.Should().Be("CodeBrix.GraphicsCore");
     }
 
@@ -82,6 +107,23 @@ public class GraphicsCoreFlavourParityTests
         //Assert
         skia.Should().NotBeEmpty();
         graphicsCore.Should().Equal(skia);
+    }
+
+    [Fact]
+    public void The_members_named_after_the_backend_types_say_gfx_in_the_graphicscore_flavour_and_sk_in_the_skia_flavour()
+    {
+        //Act
+        List<string> skia = MemberNames(typeof(SSession).Assembly);
+        List<string> graphicsCore = MemberNames(typeof(GSession).Assembly);
+
+        //Assert - every name of the table is really exported by its flavour, and by no other
+        foreach ((string gfxName, string skiaName) in GraphicsCoreNames)
+        {
+            graphicsCore.Should().Contain(gfxName);
+            graphicsCore.Should().NotContain(skiaName);
+            skia.Should().Contain(skiaName);
+            skia.Should().NotContain(gfxName);
+        }
     }
 
     [Fact]
@@ -244,7 +286,12 @@ public class GraphicsCoreFlavourParityTests
         return rgba;
     }
 
-    //The exported API as text, one line per public member, with each flavour's SK* types folded onto one name
+    private static List<string> MemberNames(Assembly assembly) => assembly.GetExportedTypes()
+        .SelectMany(type => type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+        .Select(member => member.Name).Distinct().ToList();
+
+    //The exported API as text, one line per public member, with the two flavours' backend types (SK*
+    //  and Gfx*) and the member names of GraphicsCoreNames folded onto the Skia flavour's names
     private static List<string> Surface(Assembly assembly)
     {
         var lines = new List<string>();
@@ -262,7 +309,7 @@ public class GraphicsCoreFlavourParityTests
 
     private static string Describe(MemberInfo member) => member switch
     {
-        MethodBase method => member.MemberType + " " + member.Name + "(" + string.Join(", ", method.GetParameters().Select(p => Neutral(p.ParameterType)))
+        MethodBase method => member.MemberType + " " + GraphicsCoreNames.GetValueOrDefault(member.Name, member.Name) + "(" + string.Join(", ", method.GetParameters().Select(p => Neutral(p.ParameterType)))
             + ")" + (method is MethodInfo info ? " : " + Neutral(info.ReturnType) : string.Empty),
         PropertyInfo property => "Property " + property.Name + " : " + Neutral(property.PropertyType),
         FieldInfo field => "Field " + field.Name + " : " + Neutral(field.FieldType),
@@ -275,7 +322,12 @@ public class GraphicsCoreFlavourParityTests
         if (type.IsByRef) return Neutral(type.GetElementType()) + "&";
         if (type.IsArray) return Neutral(type.GetElementType()) + "[]";
         if (type.IsGenericParameter) return type.Name;
-        string name = type.Namespace is "SkiaSharp" or "CodeBrix.GraphicsCore.Skia" ? "Skia:" + type.Name : type.FullName ?? type.Name;
+        string name = type.Namespace switch
+        {
+            "SkiaSharp" => "Skia:" + type.Name,
+            "CodeBrix.GraphicsCore.Skia" when type.Name.StartsWith("Gfx", StringComparison.Ordinal) => "Skia:SK" + type.Name.Substring(3),
+            _ => type.FullName ?? type.Name,
+        };
         if (type.IsGenericType)
         {
             name = name.Substring(0, name.IndexOf('`')) + "<" + string.Join(",", type.GetGenericArguments().Select(Neutral)) + ">";

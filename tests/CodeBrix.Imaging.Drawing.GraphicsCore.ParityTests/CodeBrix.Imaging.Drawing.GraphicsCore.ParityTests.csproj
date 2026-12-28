@@ -21,13 +21,13 @@
       The native libraries (CodeBrixSkia, codebrix_harfbuzz): every CodeBrix.GraphicsCore platform package,
       so the suite runs on each platform CodeBrix.GraphicsCore has natives for.
     -->
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever" Version="1.0.361.30" />
-    <PackageReference Include="CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever" Version="1.0.361.30" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever" Version="1.0.362.162" />
   </ItemGroup>
 
   <!--

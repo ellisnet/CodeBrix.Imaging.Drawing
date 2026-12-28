@@ -17,7 +17,7 @@
     -->
     <IsPackable>false</IsPackable>
     <!--
-      GRAPHICSCORE points the Skia flavour's backend files (and SvgTypeAliases.cs) at
+      GRAPHICSCORE points the alias files of the Skia flavour (SkiaTypeAliases.cs, SvgTypeAliases.cs) at
       CodeBrix.GraphicsCore.Skia instead of SkiaSharp. NOSKIA is not defined, so the shared facade
       files pick the Skia flavour's namespaces (CodeBrix.Imaging.Drawing.Svg) - this assembly and the
       Skia flavour's SVG assembly export the same API.

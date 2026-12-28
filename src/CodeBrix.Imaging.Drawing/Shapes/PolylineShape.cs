@@ -128,6 +128,15 @@ public sealed class PolylineShape : DrawingShape
     /// </summary>
     /// <returns>A new array holding the points, in order.</returns>
     public DrawingPoint[] GetPointsAsDrawing() => (DrawingPoint[])_points.Clone();
+#elif GRAPHICSCORE
+    /// <summary>
+    /// Returns a snapshot copy of the polyline's points as CodeBrix.GraphicsCore points.
+    /// </summary>
+    /// <returns>A new array holding the points, in order.</returns>
+    public GfxPoint[] GetPointsAsGfx() => (GfxPoint[])_points.Clone();
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKPoint[] GetPointsAsSkia() => GetPointsAsGfx();
 #else
     /// <summary>
     /// Returns a snapshot copy of the polyline's points as SkiaSharp points.

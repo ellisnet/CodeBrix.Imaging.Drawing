@@ -6,16 +6,16 @@
 //(GRAPHICSCORE defined) maps them onto CodeBrix.GraphicsCore.Skia's types; keep the two lists equal.
 #if !NOSKIA
 #if GRAPHICSCORE
-global using DrawingAlphaType = CodeBrix.GraphicsCore.Skia.SKAlphaType;
-global using DrawingBitmap = CodeBrix.GraphicsCore.Skia.SKBitmap;
-global using DrawingCanvas = CodeBrix.GraphicsCore.Skia.SKCanvas;
-global using DrawingColor = CodeBrix.GraphicsCore.Skia.SKColor;
-global using DrawingColors = CodeBrix.GraphicsCore.Skia.SKColors;
-global using DrawingColorType = CodeBrix.GraphicsCore.Skia.SKColorType;
-global using DrawingImageInfo = CodeBrix.GraphicsCore.Skia.SKImageInfo;
-global using DrawingPicture = CodeBrix.GraphicsCore.Skia.SKPicture;
-global using DrawingPoint = CodeBrix.GraphicsCore.Skia.SKPoint;
-global using DrawingRect = CodeBrix.GraphicsCore.Skia.SKRect;
+global using DrawingAlphaType = CodeBrix.GraphicsCore.Skia.GfxAlphaType;
+global using DrawingBitmap = CodeBrix.GraphicsCore.Skia.GfxBitmap;
+global using DrawingCanvas = CodeBrix.GraphicsCore.Skia.GfxCanvas;
+global using DrawingColor = CodeBrix.GraphicsCore.Skia.GfxColor;
+global using DrawingColors = CodeBrix.GraphicsCore.Skia.GfxColors;
+global using DrawingColorType = CodeBrix.GraphicsCore.Skia.GfxColorType;
+global using DrawingImageInfo = CodeBrix.GraphicsCore.Skia.GfxImageInfo;
+global using DrawingPicture = CodeBrix.GraphicsCore.Skia.GfxPicture;
+global using DrawingPoint = CodeBrix.GraphicsCore.Skia.GfxPoint;
+global using DrawingRect = CodeBrix.GraphicsCore.Skia.GfxRect;
 #else
 global using DrawingAlphaType = SkiaSharp.SKAlphaType;
 global using DrawingBitmap = SkiaSharp.SKBitmap;

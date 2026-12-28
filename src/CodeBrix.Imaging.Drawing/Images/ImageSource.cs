@@ -149,6 +149,12 @@ public sealed class ImageSource : IDisposable
     /// <returns>The source.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="bitmap"/> is null.</exception>
     public static ImageSource FromDrawingBitmap(DrawingBitmap bitmap)
+#elif GRAPHICSCORE
+    /// <summary>Copies a CodeBrix.GraphicsCore bitmap's pixels (read as straight alpha).</summary>
+    /// <param name="bitmap">The bitmap.</param>
+    /// <returns>The source.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="bitmap"/> is null.</exception>
+    public static ImageSource FromGfxBitmap(GfxBitmap bitmap)
 #else
     /// <summary>Copies a SkiaSharp bitmap's pixels (read as straight alpha).</summary>
     /// <param name="bitmap">The bitmap.</param>

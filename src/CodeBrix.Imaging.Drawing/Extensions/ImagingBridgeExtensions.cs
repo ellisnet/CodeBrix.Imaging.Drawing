@@ -35,7 +35,11 @@ public static class ImagingBridgeExtensions
 
         if (!image.ReadPixels(info, bgraBitmap.GetPixels(), info.RowBytes, 0, 0))
         {
+#if NOSKIA || GRAPHICSCORE
+            throw new InvalidOperationException("The pixels of the image could not be read.");
+#else
             throw new InvalidOperationException("The pixels of the SkiaSharp image could not be read.");
+#endif
         }
 
         return Image.LoadPixelDataFromBgra(bgraBitmap.Bytes, image.Width, image.Height, PngFormat.Instance);

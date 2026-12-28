@@ -7,8 +7,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!--
       GRAPHICSCORE selects the CodeBrix.GraphicsCore stack in the shared (linked) sources: their
-      SkiaSharp using directives switch to CodeBrix.GraphicsCore.Skia, which has the same SK* types
-      (ported from SkiaSharp, the same names and members) on Skia m159 with Graphite on Dawn.
+      SkiaSharp using directives switch to CodeBrix.GraphicsCore.Skia, which has SkiaSharp's types
+      (ported, the same members) under Gfx* names, on Skia m159 with Graphite on Dawn;
+      GraphicsCoreTypeAliases.cs maps the SK* names those sources spell onto them.
     -->
     <DefineConstants>$(DefineConstants);GRAPHICSCORE</DefineConstants>
   </PropertyGroup>
@@ -41,7 +42,8 @@
     The complete drawing-session API is compiled from the SAME source files as
     CodeBrix.Imaging.Drawing - linked, not copied, exactly as CodeBrix.Imaging.Drawing.NoSkia does -
     so there is one copy of that code in the repository. The GRAPHICSCORE symbol (above) retargets
-    their SkiaSharp using directives to CodeBrix.GraphicsCore.Skia.
+    their SkiaSharp using directives to CodeBrix.GraphicsCore.Skia. The one file of this project's own
+    is GraphicsCoreTypeAliases.cs.
   -->
   <ItemGroup>
     <Compile Include="..\CodeBrix.Imaging.Drawing\**\*.cs" Exclude="..\CodeBrix.Imaging.Drawing\bin\**;..\CodeBrix.Imaging.Drawing\obj\**" LinkBase="Shared" />
@@ -52,7 +54,7 @@
     platform package with the native libraries, such as CodeBrix.GraphicsCore.LinuxX64).
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.361.30" />
+    <PackageReference Include="CodeBrix.GraphicsCore.ApacheLicenseForever" Version="1.0.362.162" />
     <PackageReference Include="CodeBrix.Imaging.ApacheLicenseForever" Version="1.0.354.1340" />
     <PackageReference Include="CodeBrix.PolygonTools.MitLicenseForever" Version="1.0.341.98" />
   </ItemGroup>

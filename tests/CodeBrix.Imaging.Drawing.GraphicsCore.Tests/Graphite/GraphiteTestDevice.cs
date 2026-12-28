@@ -14,8 +14,8 @@ namespace CodeBrix.Imaging.Drawing.Tests.Graphite;
 internal static unsafe class GraphiteTestDevice
 {
     private static readonly object Gate = new object();
-    private static SKGraphiteContext graphite;
-    private static SKGraphiteRecorder recorder;
+    private static GfxGpuContext graphite;
+    private static GfxGpuRecorder recorder;
 
     /// <summary>
     /// Draws onto a Graphite surface (a GPU texture Graphite owns) of the given size, submits the recording and
@@ -24,27 +24,27 @@ internal static unsafe class GraphiteTestDevice
     /// <param name="info">The surface's size and pixel format (Rgba8888, premultiplied).</param>
     /// <param name="draw">The drawing, onto the surface's canvas.</param>
     /// <returns>The surface's pixels, <paramref name="info" />'s row bytes per row.</returns>
-    public static byte[] Render(SKImageInfo info, Action<SKCanvas> draw)
+    public static byte[] Render(GfxImageInfo info, Action<GfxCanvas> draw)
     {
         lock (Gate)
         {
             EnsureCreated();
-            using SKSurface surface = SKSurface.Create(recorder, info);
+            using GfxSurface surface = GfxSurface.Create(recorder, info);
             if (surface == null) throw new InvalidOperationException("Graphite could not create a " + info.Width + "x" + info.Height + " surface.");
             draw(surface.Canvas);
-            using (SKGraphiteRecording recording = recorder.Snap())
+            using (GfxGpuRecording recording = recorder.Snap())
             {
-                if (graphite.InsertRecording(recording) != SKGraphiteInsertStatus.Success) throw new InvalidOperationException("Graphite refused the recording.");
+                if (graphite.InsertRecording(recording) != GfxGpuInsertStatus.Success) throw new InvalidOperationException("Graphite refused the recording.");
             }
 
             byte[] pixels = null;
-            graphite.RequestReadPixels(surface, info, new SKRectI(0, 0, info.Width, info.Height), result =>
+            graphite.RequestReadPixels(surface, info, new GfxRectI(0, 0, info.Width, info.Height), result =>
             {
                 if (result == null) return;
                 pixels = new byte[info.BytesSize];
                 result.CopyPlaneTo(0, pixels);
             });
-            graphite.Submit(new SKGraphiteSubmitInfo { Sync = true });
+            graphite.Submit(new GfxGpuSubmitInfo { Sync = true });
             return pixels ?? throw new InvalidOperationException("Graphite did not read the surface back.");
         }
     }
@@ -60,8 +60,8 @@ internal static unsafe class GraphiteTestDevice
         Queue queue = WebGpu.DeviceGetQueue(device);
 
         //The instance, adapter, device and queue live as long as the test process
-        var backend = new SKGraphiteDawnBackendContext { WgpuInstance = instance.Handle, WgpuDevice = device.Handle, WgpuQueue = queue.Handle };
-        graphite = SKGraphiteContext.CreateDawn(backend) ?? throw new InvalidOperationException("SKGraphiteContext.CreateDawn returned null.");
+        var backend = new GfxWebGpuBackendContext { Instance = instance.Handle, Device = device.Handle, Queue = queue.Handle };
+        graphite = GfxGpuContext.CreateWebGpu(backend) ?? throw new InvalidOperationException("GfxGpuContext.CreateWebGpu returned null.");
         //A drawing session composites its layers' cached bitmaps as raster images, and Graphite DROPS a raster
         //image unless the recorder has an image provider that uploads it ("Couldn't convert SkImage to a
         //Graphite-backed representation"). Upload each one as it is drawn: the session's cache bitmaps change

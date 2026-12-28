@@ -124,6 +124,10 @@ public sealed class DrawingRenderer : IDisposable
     /// <summary>Gets <see cref="CalibrationSize"/> as a <see cref="DrawingSizeI"/>.</summary>
     /// <returns>The calibration size as a backend size.</returns>
     public DrawingSizeI GetCalibrationSizeAsDrawing() => _calibrationSize;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="CalibrationSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The calibration size as a CodeBrix.GraphicsCore size.</returns>
+    public GfxSizeI GetCalibrationSizeAsGfx() => _calibrationSize;
 #else
     /// <summary>Gets <see cref="CalibrationSize"/> as a SkiaSharp <see cref="SKSizeI"/>.</summary>
     /// <returns>The calibration size as a SkiaSharp size.</returns>
@@ -175,6 +179,10 @@ public sealed class DrawingRenderer : IDisposable
     /// <summary>Gets <see cref="BackgroundFillColor"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The background fill color as a backend color.</returns>
     public DrawingColor GetBackgroundFillColorAsDrawing() => _backgroundFillColor;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="BackgroundFillColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The background fill color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetBackgroundFillColorAsGfx() => _backgroundFillColor;
 #else
     /// <summary>Gets <see cref="BackgroundFillColor"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The background fill color as a SkiaSharp color.</returns>
@@ -201,6 +209,10 @@ public sealed class DrawingRenderer : IDisposable
     /// <summary>Gets <see cref="SurfaceClearColor"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The surface clear color as a backend color.</returns>
     public DrawingColor GetSurfaceClearColorAsDrawing() => _surfaceClearColor;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="SurfaceClearColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The surface clear color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetSurfaceClearColorAsGfx() => _surfaceClearColor;
 #else
     /// <summary>Gets <see cref="SurfaceClearColor"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The surface clear color as a SkiaSharp color.</returns>
@@ -383,6 +395,10 @@ public sealed class DrawingRenderer : IDisposable
     /// <summary>Gets <see cref="LastDrawingRect"/> as a <see cref="DrawingRect"/>.</summary>
     /// <returns>The last drawing rectangle as a backend rectangle.</returns>
     public DrawingRect GetLastDrawingRectAsDrawing() => _lastDrawingRect;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="LastDrawingRect"/> as a CodeBrix.GraphicsCore <see cref="GfxRect"/>.</summary>
+    /// <returns>The last drawing rectangle as a CodeBrix.GraphicsCore rectangle.</returns>
+    public GfxRect GetLastDrawingRectAsGfx() => _lastDrawingRect;
 #else
     /// <summary>Gets <see cref="LastDrawingRect"/> as a SkiaSharp <see cref="SKRect"/>.</summary>
     /// <returns>The last drawing rectangle as a SkiaSharp rectangle.</returns>
@@ -401,6 +417,10 @@ public sealed class DrawingRenderer : IDisposable
     /// <summary>Gets <see cref="LastCanvasSize"/> as a <see cref="DrawingSizeI"/>.</summary>
     /// <returns>The last canvas size as a backend size.</returns>
     public DrawingSizeI GetLastCanvasSizeAsDrawing() => _lastCanvasSize;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="LastCanvasSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The last canvas size as a CodeBrix.GraphicsCore size.</returns>
+    public GfxSizeI GetLastCanvasSizeAsGfx() => _lastCanvasSize;
 #else
     /// <summary>Gets <see cref="LastCanvasSize"/> as a SkiaSharp <see cref="SKSizeI"/>.</summary>
     /// <returns>The last canvas size as a SkiaSharp size.</returns>

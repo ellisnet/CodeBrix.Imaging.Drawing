@@ -9,7 +9,7 @@ namespace AnimationDemoApp.Gpu;
 /// An SDL window's swapchain on a <see cref="GpuDevice" />: a WebGPU surface made from the window's native handles
 /// (X11 display + window, Wayland display + surface, Win32 HINSTANCE + HWND, or on macOS the CAMetalLayer of the
 /// window's Metal view - SDL only opens the window, it never links Dawn). Each frame,
-/// <see cref="BeginFrame" /> wraps the swapchain texture as a Graphite <see cref="SKSurface" />, and
+/// <see cref="BeginFrame" /> wraps the swapchain texture as a Graphite <see cref="GfxSurface" />, and
 /// <see cref="EndFrame" /> submits what was drawn on it and presents - no CPU frame buffer, no upload of the frame.
 /// </summary>
 internal sealed unsafe class GpuWindowSurface : IDisposable
@@ -17,8 +17,8 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
     private readonly GpuDevice gpu;
     private readonly Surface surface;
     private Texture frameTexture;
-    private SKGraphiteBackendTexture frameTarget;
-    private SKSurface frameSurface;
+    private GfxGpuBackendTexture frameTarget;
+    private GfxSurface frameSurface;
     private bool disposed;
 
     /// <summary>Creates the window's surface and configures it.</summary>
@@ -33,7 +33,7 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
         this.gpu = gpu;
         surface = CreateSurface(gpu.Instance, window, metalLayer);
 
-        // Skia's Graphite wants a non-sRGB 8-bit format (an sRGB one makes SKSurface.Create return null).
+        // Skia's Graphite wants a non-sRGB 8-bit format (an sRGB one makes GfxSurface.Create return null).
         SurfaceCapabilities capabilities = default;
         WebGpu.SurfaceGetCapabilities(surface, gpu.Adapter, &capabilities);
         for (nuint i = 0; i < capabilities.FormatCount; i++)
@@ -53,7 +53,7 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
             throw new InvalidOperationException("The window's surface offers neither BGRA8Unorm nor RGBA8Unorm.");
         }
 
-        ColorType = Format == TextureFormat.BGRA8Unorm ? SKColorType.Bgra8888 : SKColorType.Rgba8888;
+        ColorType = Format == TextureFormat.BGRA8Unorm ? GfxColorType.Bgra8888 : GfxColorType.Rgba8888;
         Configure(width, height);
     }
 
@@ -61,7 +61,7 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
     public TextureFormat Format { get; }
 
     /// <summary>The Skia colour type matching <see cref="Format" />.</summary>
-    public SKColorType ColorType { get; }
+    public GfxColorType ColorType { get; }
 
     /// <summary>The configured width, pixels.</summary>
     public int Width { get; private set; }
@@ -96,7 +96,7 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
     /// </summary>
     /// <returns>The surface to draw this frame on, or null.</returns>
     /// <exception cref="InvalidOperationException">Graphite could not wrap the texture.</exception>
-    public SKSurface BeginFrame()
+    public GfxSurface BeginFrame()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (frameSurface != null) throw new InvalidOperationException("A frame is already open.");
@@ -110,8 +110,8 @@ internal sealed unsafe class GpuWindowSurface : IDisposable
         }
 
         frameTexture = texture.Texture;
-        frameTarget = SKGraphiteBackendTexture.CreateDawn(frameTexture.Handle);
-        frameSurface = SKSurface.Create(gpu.Recorder, frameTarget, ColorType);
+        frameTarget = GfxGpuBackendTexture.CreateWebGpu(frameTexture.Handle);
+        frameSurface = GfxSurface.Create(gpu.Recorder, frameTarget, ColorType);
         if (frameSurface == null)
         {
             ReleaseFrame();

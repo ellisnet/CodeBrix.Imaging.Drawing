@@ -30,7 +30,8 @@ AGENT-README FILES (consumer documentation, one per NuGet package)
       CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever — the same
       drawing-session and SVG API on CodeBrix.GraphicsCore (Skia with the
       Graphite GPU renderer on WebGPU) instead of SkiaSharp; sessions also
-      render straight onto GPU surfaces.
+      render straight onto GPU surfaces. Lists the names that differ from the
+      SkiaSharp package.
 
 MAINTAINER AND EXTRAS
 ---------------------

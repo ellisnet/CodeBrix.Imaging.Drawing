@@ -402,7 +402,7 @@ and CodeBrix.Imaging.Drawing.NoSkia.ApacheLicenseForever
 CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever, all seven
 CodeBrix.GraphicsCore platform packages (Linux x64, Arm64 and RISC-V 64;
 macOS Arm64 and x64; Windows x64 and Arm64 - so it runs on all of them) and
-CodeBrix.Sdl3 (at the version CodeBrix.GraphicsCore depends on).
+CodeBrix.Sdl3 (at the version those platform packages depend on).
 
 THE AUTUMN AVIANA SAMPLE (samples/AutumnAviana)
 ===============================================

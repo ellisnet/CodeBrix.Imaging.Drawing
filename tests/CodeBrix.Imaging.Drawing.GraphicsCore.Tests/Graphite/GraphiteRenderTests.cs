@@ -16,13 +16,13 @@ namespace CodeBrix.Imaging.Drawing.Tests.Graphite;
 
 /// <summary>
 /// What only the GraphicsCore flavour can do: a drawing session rendered STRAIGHT onto a GPU surface - Skia's
-/// Graphite renderer on a WebGPU (Dawn) device - through the ordinary <see cref="DrawingSession.Render(SKCanvas, SKImageInfo, bool)" />.
+/// Graphite renderer on a WebGPU (Dawn) device - through the ordinary <see cref="DrawingSession.Render(GfxCanvas, GfxImageInfo, bool)" />.
 /// The GPU rasterises edges its own way, so the read-back is compared with the CPU (raster) render of the same
 /// session within the ordinary image tolerance.
 /// </summary>
 public class GraphiteRenderTests
 {
-    private static readonly SKImageInfo Info = new SKImageInfo(400, 300, SKColorType.Rgba8888, SKAlphaType.Premul);
+    private static readonly GfxImageInfo Info = new GfxImageInfo(400, 300, GfxColorType.Rgba8888, GfxAlphaType.Premul);
 
     private static DrawingSession CreateScene()
     {
@@ -46,10 +46,10 @@ public class GraphiteRenderTests
         return session;
     }
 
-    private static byte[] RasterRender(Action<SKCanvas> draw)
+    private static byte[] RasterRender(Action<GfxCanvas> draw)
     {
-        using var bitmap = new SKBitmap(Info);
-        using (var canvas = new SKCanvas(bitmap)) { draw(canvas); }
+        using var bitmap = new GfxBitmap(Info);
+        using (var canvas = new GfxCanvas(bitmap)) { draw(canvas); }
         return bitmap.Bytes;
     }
 

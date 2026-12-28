@@ -54,6 +54,13 @@ public abstract class DrawingShape : DrawingElement
     /// <summary>Gets <see cref="Color"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The shape's color as a backend color; or <c>null</c> to use the owning layer's color.</returns>
     public DrawingColor? GetColorAsDrawing() => _color;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="Color"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The shape's color as a CodeBrix.GraphicsCore color; or <c>null</c> to use the owning layer's color.</returns>
+    public GfxColor? GetColorAsGfx() => _color;
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKColor? GetColorAsSkia() => GetColorAsGfx();
 #else
     /// <summary>Gets <see cref="Color"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The shape's color as a SkiaSharp color; or <c>null</c> to use the owning layer's color.</returns>

@@ -13,7 +13,7 @@ namespace AnimationDemoApp.Gpu;
 /// </summary>
 internal sealed unsafe class GpuDevice : IDisposable
 {
-    private readonly SKGraphiteDawnBackendContext backend;
+    private readonly GfxWebGpuBackendContext backend;
     private bool disposed;
 
     /// <summary>Creates the device and the Graphite context and recorder on it.</summary>
@@ -33,8 +33,8 @@ internal sealed unsafe class GpuDevice : IDisposable
             WebGpu.AdapterInfoFreeMembers(info);
         }
 
-        backend = new SKGraphiteDawnBackendContext { WgpuInstance = Instance.Handle, WgpuDevice = Device.Handle, WgpuQueue = Queue.Handle };
-        Graphite = SKGraphiteContext.CreateDawn(backend) ?? throw new InvalidOperationException("SKGraphiteContext.CreateDawn returned null.");
+        backend = new GfxWebGpuBackendContext { Instance = Instance.Handle, Device = Device.Handle, Queue = Queue.Handle };
+        Graphite = GfxGpuContext.CreateWebGpu(backend) ?? throw new InvalidOperationException("GfxGpuContext.CreateWebGpu returned null.");
 
         // A drawing session composites its layers' cached bitmaps (and the GPU modes draw composed scenes) as RASTER
         // images. Graphite DROPS a raster image unless the recorder has an image provider that uploads it, so the
@@ -59,10 +59,10 @@ internal sealed unsafe class GpuDevice : IDisposable
     public string AdapterName { get; } = "unknown adapter";
 
     /// <summary>Skia's Graphite renderer on the device.</summary>
-    public SKGraphiteContext Graphite { get; }
+    public GfxGpuContext Graphite { get; }
 
     /// <summary>The recorder every Graphite surface of this device records into.</summary>
-    public SKGraphiteRecorder Recorder { get; }
+    public GfxGpuRecorder Recorder { get; }
 
     /// <summary>Snaps what was drawn since the last call, inserts it and submits it to the queue.</summary>
     /// <param name="wait"><c>true</c> to wait for the GPU to finish (and run read-back callbacks).</param>
@@ -70,7 +70,7 @@ internal sealed unsafe class GpuDevice : IDisposable
     public bool Submit(bool wait = false)
     {
         bool inserted = Insert();
-        return Graphite.Submit(new SKGraphiteSubmitInfo { Sync = wait }) && inserted;
+        return Graphite.Submit(new GfxGpuSubmitInfo { Sync = wait }) && inserted;
     }
 
     /// <summary>Reads a Graphite surface's pixels back (submits and waits).</summary>
@@ -78,18 +78,18 @@ internal sealed unsafe class GpuDevice : IDisposable
     /// <param name="info">Its size; the pixels come back in this format.</param>
     /// <returns>The pixels, <paramref name="info" />'s row bytes per row.</returns>
     /// <exception cref="InvalidOperationException">The read failed.</exception>
-    public byte[] ReadPixels(SKSurface surface, SKImageInfo info)
+    public byte[] ReadPixels(GfxSurface surface, GfxImageInfo info)
     {
         // The drawing must be in the context BEFORE the read is requested, or the read sees the surface without it.
         Insert();
         byte[] pixels = null;
-        Graphite.RequestReadPixels(surface, info, new SKRectI(0, 0, info.Width, info.Height), result =>
+        Graphite.RequestReadPixels(surface, info, new GfxRectI(0, 0, info.Width, info.Height), result =>
         {
             if (result == null) return;
             pixels = new byte[info.BytesSize];
             result.CopyPlaneTo(0, pixels);
         });
-        Graphite.Submit(new SKGraphiteSubmitInfo { Sync = true });
+        Graphite.Submit(new GfxGpuSubmitInfo { Sync = true });
         return pixels ?? throw new InvalidOperationException("Graphite did not read the surface back.");
     }
 
@@ -97,8 +97,8 @@ internal sealed unsafe class GpuDevice : IDisposable
     /// <returns>False when there was nothing to snap or Graphite refused the recording.</returns>
     public bool Insert()
     {
-        using SKGraphiteRecording recording = Recorder.Snap();
-        return recording != null && Graphite.InsertRecording(recording) == SKGraphiteInsertStatus.Success;
+        using GfxGpuRecording recording = Recorder.Snap();
+        return recording != null && Graphite.InsertRecording(recording) == GfxGpuInsertStatus.Success;
     }
 
     /// <summary>Lets WebGPU run its pending callbacks (errors, finished work).</summary>

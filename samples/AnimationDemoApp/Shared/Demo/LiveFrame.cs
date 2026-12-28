@@ -8,11 +8,11 @@ using LiveImageInfo = CodeBrix.Imaging.Drawing.NoSkia.DrawingImageInfo;
 using LiveColorType = CodeBrix.Imaging.Drawing.NoSkia.DrawingColorType;
 using LiveAlphaType = CodeBrix.Imaging.Drawing.NoSkia.DrawingAlphaType;
 #elif DEMO_GRAPHICSCORE
-using LiveBitmap = CodeBrix.GraphicsCore.Skia.SKBitmap;
-using LiveCanvas = CodeBrix.GraphicsCore.Skia.SKCanvas;
-using LiveImageInfo = CodeBrix.GraphicsCore.Skia.SKImageInfo;
-using LiveColorType = CodeBrix.GraphicsCore.Skia.SKColorType;
-using LiveAlphaType = CodeBrix.GraphicsCore.Skia.SKAlphaType;
+using LiveBitmap = CodeBrix.GraphicsCore.Skia.GfxBitmap;
+using LiveCanvas = CodeBrix.GraphicsCore.Skia.GfxCanvas;
+using LiveImageInfo = CodeBrix.GraphicsCore.Skia.GfxImageInfo;
+using LiveColorType = CodeBrix.GraphicsCore.Skia.GfxColorType;
+using LiveAlphaType = CodeBrix.GraphicsCore.Skia.GfxAlphaType;
 #else
 using LiveBitmap = SkiaSharp.SKBitmap;
 using LiveCanvas = SkiaSharp.SKCanvas;
@@ -27,7 +27,7 @@ namespace AnimationDemoApp.Demo;
 /// LIVE renders for the scenes that need them: a session drawn with <see cref="SessionRenderOptions" /> (blend mode
 /// and opacity for the whole picture, a look, a refraction) or two renders wiped together with a
 /// <see cref="SessionWipe" />. Those take a canvas, and the canvas type is the one thing that differs between the
-/// packages (SkiaSharp's SKCanvas, the NoSkia engine's DrawingCanvas, or CodeBrix.GraphicsCore's SKCanvas) - so this
+/// packages (SkiaSharp's SKCanvas, the NoSkia engine's DrawingCanvas, or CodeBrix.GraphicsCore's GfxCanvas) - so this
 /// file is the only place in the shared scene code that names an engine type, behind the aliases above. Everything else stays on the session API.
 /// The frame buffer is straight-alpha RGBA, <see cref="DemoFrame.Width" /> x <see cref="DemoFrame.Height" /> by
 /// default.

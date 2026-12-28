@@ -11,9 +11,12 @@ stroke-based drawing, painting and highlighting library running on
 CodeBrix.GraphicsCore - Skia with the Graphite GPU renderer on WebGPU - for
 .NET 10 or later. It draws on CodeBrix.GraphicsCore.Skia canvases: raster
 canvases, and GPU surfaces on the application's own WebGPU device (see
-DRAWING ON THE GPU). Its API - every namespace, type and member - is the API
-of the CodeBrix.Imaging.Drawing package; only the engine underneath differs
-(SkiaSharp is not used). It provides:
+DRAWING ON THE GPU). Its API is the API of the CodeBrix.Imaging.Drawing
+package - the same namespaces and types, the same members with the same
+behaviour; the engine underneath differs (SkiaSharp is not used), and with it
+the engine's type names: GfxCanvas where that package has SKCanvas, and the
+few members named after those types (NAMES: COMING FROM THE SKIASHARP PACKAGE
+below). It provides:
 
 - Interactive freehand drawing: pointer (mouse, pen, or touch) input is
   captured as resolution-independent calibrated strokes on named, colored
@@ -25,7 +28,7 @@ of the CodeBrix.Imaging.Drawing package; only the engine underneath differs
 - Translucent "highlighter" rendering over a background image, over a solid
   fill, or over a fully transparent canvas above live content such as a
   webcam video feed (the "telestrator" scenario).
-- Export of the finished drawing as PNG/JPEG bytes, an SKImage, a
+- Export of the finished drawing as PNG/JPEG bytes, a GfxImage, a
   CodeBrix.Imaging Image<Rgba32>, or plain straight-alpha RGBA bytes.
 - Animation-frame building blocks: easing curves and color ramps, linear and
   radial gradient fills, text from a font file you register (never a system
@@ -87,7 +90,7 @@ of the CodeBrix.Imaging.Drawing package; only the engine underneath differs
   glyphs and places right-to-left runs right to left, variable
   fonts registered at chosen axis values, and captions placed against the
   frame (WHOLE-PARAGRAPH SHAPING, ... below).
-- SVG: an SVG renderer (DrawingSvg: SVG -> bitmap/PNG/SKPicture at any
+- SVG: an SVG renderer (DrawingSvg: SVG -> bitmap/PNG/GfxPicture at any
   scale, with explicit font registration so output never depends on system
   fonts, plus the document's scene tree) and SVG documents as
   drawing-session elements (DrawingSvgShape) whose parts are animated by
@@ -100,8 +103,8 @@ of the CodeBrix.Imaging.Drawing package; only the engine underneath differs
   all three packages (LOTTIE ANIMATIONS below).
 
 The library is UI-framework-agnostic: it never references any UI framework.
-A host - typically an SDL3 window (CodeBrix.Sdl3 arrives with
-CodeBrix.GraphicsCore) with a WebGPU surface, or any code that shows a raster
+A host - typically an SDL3 window (CodeBrix.Sdl3 arrives with the
+CodeBrix.GraphicsCore platform packages) with a WebGPU surface, or any code that shows a raster
 canvas - forwards its pointer events and paint callbacks to a DrawingSession,
 and the session raises RedrawRequested whenever the view should invalidate.
 
@@ -139,9 +142,9 @@ NuGet Package: CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever
 
     dotnet add package CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever
 
-and, for each platform the application runs on, the CodeBrix.GraphicsCore
-platform package that carries the native libraries (the application adds it
-itself; nothing pulls it in):
+A library stops here. An application also adds, for each platform it runs on,
+the CodeBrix.GraphicsCore platform package that carries the native libraries
+and the code that calls them (nothing pulls it in):
 
     Linux x64:      dotnet add package CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever
     Linux arm64:    dotnet add package CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever
@@ -160,9 +163,10 @@ itself; nothing pulls it in):
 - Requires .NET 10 or later.
 - NuGet dependencies (restored automatically):
     CodeBrix.GraphicsCore.ApacheLicenseForever   (Apache-2.0 AND BSD-3-Clause;
-        the drawing engine: Skia's SK* API in CodeBrix.GraphicsCore.Skia,
-        raster canvases and the Graphite GPU renderer on WebGPU; it brings
-        CodeBrix.Sdl3 for windows)
+        the drawing engine: the Skia API as Gfx* types in
+        CodeBrix.GraphicsCore.Skia, raster canvases and the Graphite GPU
+        renderer on WebGPU; no native libraries and no dependencies of its
+        own)
     CodeBrix.Imaging.ApacheLicenseForever
     CodeBrix.PolygonTools.MitLicenseForever   (MIT AND BSL-1.0; the managed,
         dependency-free clipping engine behind path combining, stroke
@@ -175,9 +179,16 @@ itself; nothing pulls it in):
   namespaces and type names do not.
 - Native requirement: the CodeBrix.GraphicsCore platform package for each
   platform the application runs on (the list above). Without it the
-  project compiles and fails at the first drawing call; calling
+  project compiles and fails at the first drawing call with a
+  CodeBrix.GraphicsCore.GraphicsCoreNativeLibraryException that names the
+  package to add (it arrives inside a TypeInitializationException: read the
+  innermost exception); calling
   CodeBrix.GraphicsCore.GraphicsCoreNativeLibraries.EnsureAvailable() at
-  start-up names the package that is missing. Drawing on the GPU also needs
+  start-up reports it at once. Use the same version of all
+  CodeBrix.GraphicsCore packages in an application. The platform packages
+  also bring CodeBrix.Sdl3 (windows); a project that uses SDL types itself -
+  a library, or shared application code without a platform package - adds its
+  own reference to CodeBrix.Sdl3.ZlibLicenseForever. Drawing on the GPU also needs
   the platform's GPU API - Vulkan on Linux (libvulkan.so.1 is opened at run
   time), Direct3D 12 on Windows, Metal on macOS; raster drawing, exports
   and SVG do not.
@@ -203,13 +214,46 @@ drawing-session and SVG API:
 The three are EITHER/OR alternatives: NEVER reference two of them from one
 application, because they compile the SAME drawing-session source files into
 the SAME CodeBrix.Imaging.Drawing namespaces (deliberately, so switching is a
-package swap plus, here, one using directive: SkiaSharp ->
-CodeBrix.GraphicsCore.Skia). Each package's guide ships inside it.
+package swap; code that names engine types also changes those names, as the
+next section lists). Each package's guide ships inside it.
+
+NAMES: COMING FROM THE SKIASHARP PACKAGE
+----------------------------------------
+Code that uses only this library's own types and the CodeBrix.Imaging value
+types compiles unchanged. Code that touches the engine's types changes in two
+ways:
+
+  1. The engine's types. The using directive SkiaSharp becomes
+     CodeBrix.GraphicsCore.Skia, and a type named SK... is named Gfx...
+     there: SKCanvas -> GfxCanvas, SKImageInfo -> GfxImageInfo, SKColor ->
+     GfxColor. Members, overloads and enum values keep their names. (The
+     Graphite types follow rules of their own - SKGraphiteContext is
+     GfxGpuContext; CodeBrix.GraphicsCore's AGENT-README has the whole table
+     under SWITCHING FROM SKIASHARP.)
+  2. The members of this library that are named after an engine type:
+
+       CodeBrix.Imaging.Drawing (SkiaSharp)       this package
+       ----------------------------------------   --------------------------
+       color.ToSKColor()                          color.ToGfxColor()
+       size.ToSKSizeI(), sizeF.ToSKSize()         ToGfxSizeI(), ToGfxSize()
+       point.ToSKPointI(), pointF.ToSKPoint()     ToGfxPointI(), ToGfxPoint()
+       rectangleF.ToSKRect()                      ToGfxRect()
+       Get...AsSkia() on DrawingSession,          Get...AsGfx()
+         DrawingSessionOptions, DrawingRenderer,
+         DrawingLayer, DrawingShape, PolylineShape
+       PathGeometry.FromSkiaPath, ToSkiaPath      FromGfxPath, ToGfxPath
+       ImageSource.FromSkiaBitmap                 FromGfxBitmap
+
+     The conversions the other way (ToImagingColor, ToImagingSize, ...) and
+     every other member have the same name in both packages.
+
+Code written for an earlier version of this package, which had the SK names,
+changes in the same way.
 
 KEY NAMESPACES / USINGS
 =======================
 
-    using CodeBrix.GraphicsCore.Skia;           // SKCanvas, SKImageInfo, SKSurface, ... and the Graphite
+    using CodeBrix.GraphicsCore.Skia;           // GfxCanvas, GfxImageInfo, GfxSurface, ... and the Graphite
                                                 //   types - only where you hand the session a canvas
     using CodeBrix.Imaging.Drawing;             // DrawingSession, DrawingSessionOptions, CalibrationSizing,
                                                 //   MaskMeaning, FrameSequenceRenderer, FrameRenderedCallback,
@@ -330,30 +374,30 @@ documented below.
 SKIA-TYPE-FREE BY DEFAULT (AND SKIA-FRIENDLY WHEN YOU WANT IT)
 ==============================================================
 
-In this package the Skia types (SKColor, SKCanvas, SKBitmap, ...) are
-CodeBrix.GraphicsCore.Skia's - the same names and members as SkiaSharp's, in
-that namespace; wherever this guide says SK..., read that namespace. They are
-NOT SkiaSharp's types: an application that also uses SkiaSharp cannot pass a
-SkiaSharp object to this package (move pixels as memory or encoded data).
+In this package the Skia types (GfxColor, GfxCanvas, GfxBitmap, ...) are
+CodeBrix.GraphicsCore.Skia's: they have the members of SkiaSharp's SKColor,
+SKCanvas, SKBitmap, ... under names of their own. They are NOT SkiaSharp's
+types: an application that also uses SkiaSharp cannot pass a SkiaSharp object
+to this package (move pixels as memory or encoded data).
 
 The goal of this library's public surface is that a consumer never has to
-write a `using CodeBrix.GraphicsCore.Skia;` line - EXCEPT where it hands Skia the actual
-drawing surface (the `SKCanvas`/`SKSurface`/`SKImageInfo` passed to `Render`,
-and the `Draw(SKCanvas, SKColor)` override when authoring a custom shape),
-and the SVG renderer's own engine types (its SKPicture, SKRect bounds,
-SKBitmap rasters and SKPoint hit tests - see SVG DOCUMENTS AND SVG ELEMENTS).
+write a `using CodeBrix.GraphicsCore.Skia;` line - EXCEPT where it hands Skia the
+actual drawing surface (the `GfxCanvas`/`GfxSurface`/`GfxImageInfo` passed to `Render`,
+and the `Draw(GfxCanvas, GfxColor)` override when authoring a custom shape),
+and the SVG renderer's own engine types (its GfxPicture, GfxRect bounds,
+GfxBitmap rasters and GfxPoint hit tests - see SVG DOCUMENTS AND SVG ELEMENTS).
 Everywhere else, colors, sizes, points and rectangles are expressed with the
 CodeBrix.Imaging value types, which map one-to-one to their Skia
 counterparts:
 
     CodeBrix.Imaging     Skia type        used for
     ------------------   --------------   ------------------------------
-    Color                SKColor          layer/shape/fill/clear colors
-    Size                 SKSizeI          calibration + export sizes
-    SizeF                SKSize           view sizes (pointer input)
-    Point                SKPointI         calibrated integer points
-    PointF               SKPoint          view points (pointer input)
-    RectangleF           SKRect           drawing rectangles
+    Color                GfxColor         layer/shape/fill/clear colors
+    Size                 GfxSizeI         calibration + export sizes
+    SizeF                GfxSize          view sizes (pointer input)
+    Point                GfxPointI        calibrated integer points
+    PointF               GfxPoint         view points (pointer input)
+    RectangleF           GfxRect          drawing rectangles
 
 This is the DEFAULT and NORMAL way to use the library - every example in
 this document uses the CodeBrix.Imaging types.
@@ -364,33 +408,33 @@ CodeBrix.GraphicsCore drawing code). Two mechanisms:
 
   1. Method overloads and helpers. The core drawing-session surface -
      construction and CreateForImage, layers, the background, pointer
-     input, Render, GetDrawingRect/ScaleToView, the PNG/JPEG/SKImage exports
+     input, Render, GetDrawingRect/ScaleToView, the PNG/JPEG/GfxImage exports
      and DrawingRenderer's core members - has a sibling overload taking the
      Skia type wherever it takes a CodeBrix.Imaging value type (the
      full overload sets are enumerated in CORE API REFERENCE below).
      Properties cannot be overloaded by type, so each core property that is
-     a CodeBrix.Imaging type also has a `Set…(SKColor/SKSizeI)` helper (or a
-     fluent one on DrawingSessionOptions) for writing and a `Get…AsSkia()`
+     a CodeBrix.Imaging type also has a `Set…(GfxColor/GfxSizeI)` helper (or a
+     fluent one on DrawingSessionOptions) for writing and a `Get…AsGfx()`
      method for reading. Everything else - the Draw* helpers, the raw-pixel,
      plane, mask, ownership-map and overlay exports, and the animation,
      planes, paths, text, captions, safe-area and painterly APIs - takes
      CodeBrix.Imaging types only; convert with the bridge extensions (2).
      For example:
          session.BackgroundFillColor = Color.White;      // default path
-         session.SetBackgroundFillColor(SKColors.White); // Skia path
-         SKColor c = session.GetBackgroundFillColorAsSkia();
+         session.SetBackgroundFillColor(GfxColors.White); // Skia path
+         GfxColor c = session.GetBackgroundFillColorAsGfx();
 
   2. Bridge extension methods (namespace CodeBrix.Imaging.Drawing.Extensions)
      convert between the two worlds in one call, both directions - see
      "Bridge extensions" below:
-         SKColor sk = session.BackgroundFillColor.ToSKColor();
-         Size    s  = someSkSizeI.ToImagingSize();
+         GfxColor c = session.BackgroundFillColor.ToGfxColor();
+         Size     s = someGfxSizeI.ToImagingSize();
 
 DRAWING ON THE GPU: GRAPHITE SURFACES AND SDL3 WINDOWS
 =====================================================
 
-Everything this package draws goes onto an SKCanvas of
-CodeBrix.GraphicsCore.Skia - a raster canvas (SKBitmap, SKSurface.Create(info))
+Everything this package draws goes onto a GfxCanvas of
+CodeBrix.GraphicsCore.Skia - a raster canvas (GfxBitmap, GfxSurface.Create(info))
 exactly as with SkiaSharp, OR a canvas of a GPU surface drawn by Skia's
 Graphite renderer on a WebGPU device (Dawn). DrawingSession.Render and every
 other method taking a canvas accept both; nothing in this package changes for
@@ -399,12 +443,12 @@ CodeBrix.GraphicsCore (read its AGENT-README for the WebGPU API):
 
   1. A WebGPU instance, adapter, device and queue (its own, or the one a
      CodeBrix.GraphicsCore.Graphics3D GraphicsContext owns).
-  2. An SKGraphiteContext on that device and ONE SKGraphiteRecorder, created
+  2. A GfxGpuContext on that device and ONE GfxGpuRecorder, created
      WITH AN IMAGE PROVIDER (below).
-  3. Per frame: a Graphite SKSurface - over a WebGPU texture
-     (SKGraphiteBackendTexture.CreateDawn + SKSurface.Create(recorder,
+  3. Per frame: a Graphite GfxSurface - over a WebGPU texture
+     (GfxGpuBackendTexture.CreateWebGpu + GfxSurface.Create(recorder,
      backendTexture, colorType)), for example the window's swapchain
-     texture, or one Graphite owns (SKSurface.Create(recorder, info)) - then
+     texture, or one Graphite owns (GfxSurface.Create(recorder, info)) - then
      session.Render(surface.Canvas, info), then recorder.Snap() ->
      graphite.InsertRecording(recording) -> graphite.Submit().
 
@@ -417,7 +461,7 @@ loses everything but what Render draws as vectors, and Skia logs "Couldn't
 convert SkImage to a Graphite-backed representation". Create the recorder
 like this:
 
-    SKGraphiteRecorder recorder = graphite.CreateRecorder(-1,
+    GfxGpuRecorder recorder = graphite.CreateRecorder(-1,
         (owner, image, mipmapped) => image.ToTextureImage(owner, mipmapped));
 
 (Each image is uploaded when it is drawn. Do not key a cache on the image
@@ -478,13 +522,13 @@ Gpu/GpuWindowSurface.cs does all four):
     // refuses those) and TextureUsage.RenderAttachment; then, per frame:
     SurfaceTexture frame = default;
     WebGpu.SurfaceGetCurrentTexture(surface, &frame);       // check frame.Status
-    using (SKGraphiteBackendTexture target = SKGraphiteBackendTexture.CreateDawn(frame.Texture.Handle))
-    using (SKSurface canvasSurface = SKSurface.Create(recorder, target, SKColorType.Bgra8888))
+    using (GfxGpuBackendTexture target = GfxGpuBackendTexture.CreateWebGpu(frame.Texture.Handle))
+    using (GfxSurface canvasSurface = GfxSurface.Create(recorder, target, GfxColorType.Bgra8888))
     {
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var info = new GfxImageInfo(width, height, GfxColorType.Bgra8888, GfxAlphaType.Premul);
         session.Time = seconds;                              // animated scenes
         session.Render(canvasSurface.Canvas, info);          // fits the drawing to the window
-        using SKGraphiteRecording recording = recorder.Snap();
+        using GfxGpuRecording recording = recorder.Snap();
         graphite.InsertRecording(recording);
         graphite.Submit();
     }
@@ -499,13 +543,13 @@ Reading a GPU surface back (for a file, or a test): insert the recording
 FIRST, then request the read, then submit with Sync = true - a read requested
 before the recording is inserted sees the surface without the drawing:
 
-    using (SKGraphiteRecording recording = recorder.Snap()) graphite.InsertRecording(recording);
+    using (GfxGpuRecording recording = recorder.Snap()) graphite.InsertRecording(recording);
     byte[] pixels = null;
-    graphite.RequestReadPixels(gpuSurface, info, new SKRectI(0, 0, info.Width, info.Height), result =>
+    graphite.RequestReadPixels(gpuSurface, info, new GfxRectI(0, 0, info.Width, info.Height), result =>
     {
         if (result != null) { pixels = new byte[info.BytesSize]; result.CopyPlaneTo(0, pixels); }
     });
-    graphite.Submit(new SKGraphiteSubmitInfo { Sync = true });
+    graphite.Submit(new GfxGpuSubmitInfo { Sync = true });
 
 The AnimationDemoApp sample's AnimationDemoApp.GraphicsCore program (WORKING
 EXAMPLES ON GITHUB) is a complete instance: an SDL3 window, its swapchain
@@ -536,8 +580,8 @@ Construction:
         StrokeWidth = 15f,                         // calibrated units
     });
     // A caller holding Skia values can use the fluent Skia setters instead:
-    //   new DrawingSessionOptions().SetCalibrationSize(new SKSizeI(1000, 1000))
-    //       .SetBackgroundFillColor(SKColors.White)
+    //   new DrawingSessionOptions().SetCalibrationSize(new GfxSizeI(1000, 1000))
+    //       .SetBackgroundFillColor(GfxColors.White)
 
 Constants:
     public const int CalibrationLongSide = 1000;
@@ -546,14 +590,14 @@ Constants:
 
 Image-annotation factories (photos of any aspect ratio) - all nine:
     static DrawingSession CreateForImage(byte[] encodedImage, Size calibrationSize, DrawingSessionOptions options = null)
-    static DrawingSession CreateForImage(byte[] encodedImage, SKSizeI calibrationSize, DrawingSessionOptions options = null)
+    static DrawingSession CreateForImage(byte[] encodedImage, GfxSizeI calibrationSize, DrawingSessionOptions options = null)
     static DrawingSession CreateForImage(byte[] encodedImage, CalibrationSizing sizing, DrawingSessionOptions options = null)
-    static DrawingSession CreateForImage(SKBitmap image, Size calibrationSize, DrawingSessionOptions options = null)
-    static DrawingSession CreateForImage(SKBitmap image, SKSizeI calibrationSize, DrawingSessionOptions options = null)
-    static DrawingSession CreateForImage(SKBitmap image, CalibrationSizing sizing, DrawingSessionOptions options = null)
+    static DrawingSession CreateForImage(GfxBitmap image, Size calibrationSize, DrawingSessionOptions options = null)
+    static DrawingSession CreateForImage(GfxBitmap image, GfxSizeI calibrationSize, DrawingSessionOptions options = null)
+    static DrawingSession CreateForImage(GfxBitmap image, CalibrationSizing sizing, DrawingSessionOptions options = null)
     static DrawingSession CreateForImage(byte[] bgraPixels, int width, int height, Size calibrationSize,
         DrawingSessionOptions options = null, bool mirrorHorizontally = false)
-    static DrawingSession CreateForImage(byte[] bgraPixels, int width, int height, SKSizeI calibrationSize,
+    static DrawingSession CreateForImage(byte[] bgraPixels, int width, int height, GfxSizeI calibrationSize,
         DrawingSessionOptions options = null, bool mirrorHorizontally = false)
     static DrawingSession CreateForImage(byte[] bgraPixels, int width, int height, CalibrationSizing sizing,
         DrawingSessionOptions options = null, bool mirrorHorizontally = false)
@@ -565,7 +609,7 @@ Image-annotation factories (photos of any aspect ratio) - all nine:
     // mirror because the user watched a mirrored ("selfie") live preview when capturing.
     // Decodes/uses the image as the session's background. The calibration size
     // is ALWAYS an explicit caller choice - there is no automatic behavior:
-    //   * pass a Size/SKSizeI to state the drawing space inline (match its
+    //   * pass a Size/GfxSizeI to state the drawing space inline (match its
     //     aspect ratio to the image's to avoid stretching), or
     //   * pass CalibrationSizing.DeriveFromBackgroundImage to compute it from
     //     the image's aspect ratio (longest side = CalibrationLongSide = 1000)
@@ -573,13 +617,13 @@ Image-annotation factories (photos of any aspect ratio) - all nine:
     //   * pass CalibrationSizing.FromOptions to use options.CalibrationSize
     //     exactly as given (or the documented 1000x1000 default).
     // The byte[] overloads' decoded bitmap is owned by the session; the
-    // SKBitmap overloads leave ownership with the caller.
+    // GfxBitmap overloads leave ownership with the caller.
     // Note: EXIF orientation is NOT applied - normalize photo orientation first
     // (CodeBrix.Imaging: image.Mutate(x => x.AutoOrient())).
 
 Layers:
     DrawingLayer AddLayer(string name, Color color)    // first added becomes ActiveLayer
-    DrawingLayer AddLayer(string name, SKColor color)
+    DrawingLayer AddLayer(string name, GfxColor color)
     DrawingLayer GetLayer(string name)
     bool RemoveLayer(DrawingLayer layer)
     IReadOnlyList<DrawingLayer> Layers { get; }
@@ -593,12 +637,12 @@ Background and appearance:
                                                   //   NOTE: does not change CalibrationSize -
                                                   //   use a raw-pixels CreateForImage factory
                                                   //   to derive the drawing space instead
-    SKBitmap BackgroundImage { get; set; }        // caller-owned alternative (image type)
-    Color BackgroundFillColor { get; set; }       // void SetBackgroundFillColor(SKColor color)
-                                                  //   SKColor GetBackgroundFillColorAsSkia()
-    Color SurfaceClearColor { get; set; }         // void SetSurfaceClearColor(SKColor color)
-                                                  //   SKColor GetSurfaceClearColorAsSkia()
-    Size CalibrationSize { get; }                 // SKSizeI GetCalibrationSizeAsSkia()
+    GfxBitmap BackgroundImage { get; set; }       // caller-owned alternative (image type)
+    Color BackgroundFillColor { get; set; }       // void SetBackgroundFillColor(GfxColor color)
+                                                  //   GfxColor GetBackgroundFillColorAsGfx()
+    Color SurfaceClearColor { get; set; }         // void SetSurfaceClearColor(GfxColor color)
+                                                  //   GfxColor GetSurfaceClearColorAsGfx()
+    Size CalibrationSize { get; }                 // GfxSizeI GetCalibrationSizeAsGfx()
                                                   //   (read-only; fixed at construction)
     byte LayerOpacity { get; set; }               // 100 default; 255 = opaque ink
     byte ActiveStrokeOpacity { get; set; }        // 200 default
@@ -610,9 +654,9 @@ Background and appearance:
 Pointer input (forward from the hosting view; viewPoint/viewSize are in the
 control's logical coordinates - the session handles DPI scaling):
     bool PointerPressed(PointF viewPoint, SizeF viewSize)
-    bool PointerPressed(SKPoint viewPoint, SKSize viewSize)
+    bool PointerPressed(GfxPoint viewPoint, GfxSize viewSize)
     bool PointerMoved(PointF viewPoint, SizeF viewSize)
-    bool PointerMoved(SKPoint viewPoint, SKSize viewSize)
+    bool PointerMoved(GfxPoint viewPoint, GfxSize viewSize)
     bool PointerReleased()
     void PointerCanceled()
     bool IsPointerActive { get; }
@@ -641,8 +685,8 @@ across the calibrated drawing space, NOT view coordinates:
     // normalized photo coordinates - a vision result maps straight in.
 
 Rendering (call from the view's paint handler):
-    void Render(SKSurface surface, SKImageInfo info, bool clearCanvas = true)
-    void Render(SKCanvas canvas, SKImageInfo info, bool clearCanvas = true)
+    void Render(GfxSurface surface, GfxImageInfo info, bool clearCanvas = true)
+    void Render(GfxCanvas canvas, GfxImageInfo info, bool clearCanvas = true)
     // clearCanvas: false renders the drawing OVER whatever the caller already
     // drew on the canvas (e.g. a live video frame painted immediately before
     // this call) instead of clearing to SurfaceClearColor first.
@@ -650,9 +694,9 @@ Rendering (call from the view's paint handler):
 Overlay positioning helpers (cursors, markers, hit regions that must line up
 with the drawing):
     RectangleF GetDrawingRect(SizeF viewSize)
-    SKRect     GetDrawingRect(SKSize viewSize)
+    GfxRect    GetDrawingRect(GfxSize viewSize)
     float ScaleToView(float calibratedLength, SizeF viewSize)
-    float ScaleToView(float calibratedLength, SKSize viewSize)
+    float ScaleToView(float calibratedLength, GfxSize viewSize)
     // GetDrawingRect returns the centered aspect-fit rectangle the drawing
     // occupies in a view (or canvas) of the given size - the same mapping the
     // renderer uses. A normalized drawing-space position (nx, ny) lands at
@@ -718,30 +762,30 @@ Clearing and undo:
     void Clear()                 // all layers; layers themselves are kept
     bool UndoLastStroke()        // most recent element (stroke OR shape), any layer
 
-Export - the encoded and SKImage overloads (the raw RGBA, plane, mask,
+Export - the encoded and GfxImage overloads (the raw RGBA, plane, mask,
 ownership-map and overlay exports are under ANIMATION FRAMES, PIXEL PLANES
 and PAINTERLY TOOLS):
     Size DefaultExportSize { get; }     // background image's pixel size when set
                                         //   (photo exports at original resolution),
                                         //   otherwise CalibrationSize - both match
                                         //   the drawing aspect, never distorted
-    SKSizeI GetDefaultExportSizeAsSkia()
-    SKImage ExportImage(bool includeBackground = true)              // DefaultExportSize
+    GfxSizeI GetDefaultExportSizeAsGfx()
+    GfxImage ExportImage(bool includeBackground = true)             // DefaultExportSize
     byte[]  ExportPng(bool includeBackground = true)                // DefaultExportSize
     byte[]  ExportJpeg(int quality = 90)                            // DefaultExportSize
-    SKImage ExportImage(Size outputSize, bool includeBackground = true)
-    SKImage ExportImage(SKSizeI outputSize, bool includeBackground = true)
+    GfxImage ExportImage(Size outputSize, bool includeBackground = true)
+    GfxImage ExportImage(GfxSizeI outputSize, bool includeBackground = true)
     byte[]  ExportPng(Size outputSize, bool includeBackground = true)
-    byte[]  ExportPng(SKSizeI outputSize, bool includeBackground = true)
+    byte[]  ExportPng(GfxSizeI outputSize, bool includeBackground = true)
     void    ExportPng(Stream destination, Size outputSize, bool includeBackground = true)
-    void    ExportPng(Stream destination, SKSizeI outputSize, bool includeBackground = true)
+    void    ExportPng(Stream destination, GfxSizeI outputSize, bool includeBackground = true)
     byte[]  ExportJpeg(Size outputSize, int quality = 90)
-    byte[]  ExportJpeg(SKSizeI outputSize, int quality = 90)
+    byte[]  ExportJpeg(GfxSizeI outputSize, int quality = 90)
     void Dispose()
     // Exports are complete from-scratch renders (no display caches), so
     // export quality is independent of the on-screen canvas size. JPEG has
     // no alpha channel - set an opaque BackgroundFillColor for JPEG export.
-    // ExportImage returns an SKImage; for a CodeBrix.Imaging
+    // ExportImage returns a GfxImage; for a CodeBrix.Imaging
     // Image<Rgba32> instead, use the ExportImagingImage extension (see
     // Bridge extensions).
 
@@ -762,15 +806,15 @@ Properties (with defaults):
                                                    //   set one to share a registry between sessions
 
 Fluent Skia-type setters (each returns the same options instance):
-    DrawingSessionOptions SetCalibrationSize(SKSizeI calibrationSize)
-    DrawingSessionOptions SetBackgroundFillColor(SKColor color)
-    DrawingSessionOptions SetSurfaceClearColor(SKColor color)
+    DrawingSessionOptions SetCalibrationSize(GfxSizeI calibrationSize)
+    DrawingSessionOptions SetBackgroundFillColor(GfxColor color)
+    DrawingSessionOptions SetSurfaceClearColor(GfxColor color)
 
 Skia-type readers:
-    SKSizeI GetCalibrationSizeAsSkia()
-    SKColor GetBackgroundFillColorAsSkia()
-    SKColor GetSurfaceClearColorAsSkia()
-    static SKSizeI GetDefaultCalibrationSizeAsSkia()
+    GfxSizeI GetCalibrationSizeAsGfx()
+    GfxColor GetBackgroundFillColorAsGfx()
+    GfxColor GetSurfaceClearColorAsGfx()
+    static GfxSizeI GetDefaultCalibrationSizeAsGfx()
 
 CalibrationSizing (root namespace; enum)
 ----------------------------------------
@@ -789,11 +833,11 @@ DrawingLayer (Models; sealed)
 A named, colored, ordered collection of DrawingElement values (freehand
 strokes and geometric shapes, interleaved in the order added):
     DrawingLayer(string name, Color color)
-    DrawingLayer(string name, SKColor color)
+    DrawingLayer(string name, GfxColor color)
     string Name { get; }               // unique, case-sensitive, trimmed
     Color Color { get; set; }          // changing forces full layer re-render
-    void SetColor(SKColor color)
-    SKColor GetColorAsSkia()
+    void SetColor(GfxColor color)
+    GfxColor GetColorAsGfx()
     int ElementCount { get; }          // strokes + shapes
     int ResetVersion { get; }          // cache-invalidation counter (renderers)
     bool AddStroke(Stroke stroke)      // programmatic stroke injection
@@ -849,19 +893,19 @@ DrawingShape and the shape catalog (Shapes)
 All shape coordinates, radii, and thicknesses are calibrated drawing units.
 Every shape has StrokeThickness and an optional Color (a CodeBrix.Imaging
 Color?; null = owning layer's color). Read the color back as a Skia type with
-GetColorAsSkia() (returns SKColor?). The constructors take Color? (not
-SKColor?) - a caller holding an SKColor converts it with
+GetColorAsGfx() (returns GfxColor?). The constructors take Color? (not
+GfxColor?) - a caller holding a GfxColor converts it with
 skColor.ToImagingColor(); the session's Draw* methods also take Color?.
 
     public abstract class DrawingShape : DrawingElement
     float StrokeThickness { get; }         // must be positive (ArgumentOutOfRangeException)
     Color? Color { get; }
-    SKColor? GetColorAsSkia()
+    GfxColor? GetColorAsGfx()
     protected DrawingShape(float strokeThickness, Color? color)
-    protected DrawingShape(float strokeThickness, SKColor? color)
-    public abstract void Draw(SKCanvas canvas, SKColor color)
-    protected SKPaint CreateOutlinePaint(SKColor color)         // antialiased, round cap/join, StrokeThickness
-    protected static SKPaint CreateFillPaint(SKColor color)     // antialiased fill
+    protected DrawingShape(float strokeThickness, GfxColor? color)
+    public abstract void Draw(GfxCanvas canvas, GfxColor color)
+    protected GfxPaint CreateOutlinePaint(GfxColor color)       // antialiased, round cap/join, StrokeThickness
+    protected static GfxPaint CreateFillPaint(GfxColor color)   // antialiased fill
 
     LineShape(float x1, float y1, float x2, float y2,
         float strokeThickness = 15, Color? color = null)
@@ -883,18 +927,18 @@ skColor.ToImagingColor(); the session's Draw* methods also take Color?.
     PolylineShape(IReadOnlyList<PointF> points, float strokeThickness = 15,
         Color? color = null, bool isClosed = false, bool isFilled = false)
         // IsClosed, IsFilled, PointCount; >= 2 points; isFilled implies closed;
-        //   PointF[] GetPoints() snapshots, SKPoint[] GetPointsAsSkia()
+        //   PointF[] GetPoints() snapshots, GfxPoint[] GetPointsAsGfx()
     TextShape(text, x, y, size, FontRegistry fonts, Color? color = null, ...)
         // single-line text from a registered font - see ANIMATION FRAMES
     Each shape's geometry properties are read-only (get-only) and every shape
-    overrides Draw(SKCanvas, SKColor). Filled shapes also take an optional
+    overrides Draw(GfxCanvas, GfxColor). Filled shapes also take an optional
     ShapeFill (gradients) and every shape reports GetBounds() - see
     ANIMATION FRAMES - and GetOutline(), its geometry as a PathGeometry (see
     PATHS, PICTURES, SPRITES, MASKS AND EFFECTS, which also covers PathShape,
     ImageShape and SpriteShape).
 
 Custom shapes: derive from DrawingShape and override
-    public override void Draw(SKCanvas canvas, SKColor color)
+    public override void Draw(GfxCanvas canvas, GfxColor color)
 The canvas arrives PRE-TRANSFORMED to the calibrated drawing space - draw in
 calibrated coordinates and use calibrated stroke widths; the transform scales
 everything (including paint stroke widths) to the output size. Helpers:
@@ -912,9 +956,9 @@ needed. Example:
         public CrossShape(float cx, float cy, float size, float thickness = 15f, Color? color = null)
             : base(thickness, color) { _cx = cx; _cy = cy; _half = size / 2f; }
 
-        public override void Draw(SKCanvas canvas, SKColor color)
+        public override void Draw(GfxCanvas canvas, GfxColor color)
         {
-            using SKPaint paint = CreateOutlinePaint(color);
+            using GfxPaint paint = CreateOutlinePaint(color);
             canvas.DrawLine(_cx - _half, _cy, _cx + _half, _cy, paint);
             canvas.DrawLine(_cx, _cy - _half, _cx, _cy + _half, paint);
         }
@@ -926,28 +970,28 @@ DrawingRenderer (Rendering; sealed; IDisposable)
 Standalone renderer used by DrawingSession - usable directly when an
 application manages its own layer collections:
     DrawingRenderer(Size calibrationSize)
-    DrawingRenderer(SKSizeI calibrationSize)
-    void Render(SKCanvas canvas, SKImageInfo info,     // canvas = the Skia surface
+    DrawingRenderer(GfxSizeI calibrationSize)
+    void Render(GfxCanvas canvas, GfxImageInfo info,   // canvas = the Skia surface
         IReadOnlyList<DrawingLayer> layers,
-        Stroke activeStroke = null, SKColor? activeStrokeColor = null,
+        Stroke activeStroke = null, GfxColor? activeStrokeColor = null,
         bool clearCanvas = true)
-    SKImage RenderToImage(Size outputSize,
+    GfxImage RenderToImage(Size outputSize,
         IReadOnlyList<DrawingLayer> layers, bool includeBackground = true)
-    SKImage RenderToImage(SKSizeI outputSize,
+    GfxImage RenderToImage(GfxSizeI outputSize,
         IReadOnlyList<DrawingLayer> layers, bool includeBackground = true)
-    SKBitmap BackgroundImage { get; set; }             // image type (stays a Skia type)
-    Color BackgroundFillColor { get; set; }            // void SetBackgroundFillColor(SKColor)
-                                                       //   SKColor GetBackgroundFillColorAsSkia()
-    Color SurfaceClearColor { get; set; }              // void SetSurfaceClearColor(SKColor)
-                                                       //   SKColor GetSurfaceClearColorAsSkia()
-    Size CalibrationSize { get; }                      // SKSizeI GetCalibrationSizeAsSkia()
+    GfxBitmap BackgroundImage { get; set; }            // image type (stays a Skia type)
+    Color BackgroundFillColor { get; set; }            // void SetBackgroundFillColor(GfxColor)
+                                                       //   GfxColor GetBackgroundFillColorAsGfx()
+    Color SurfaceClearColor { get; set; }              // void SetSurfaceClearColor(GfxColor)
+                                                       //   GfxColor GetSurfaceClearColorAsGfx()
+    Size CalibrationSize { get; }                      // GfxSizeI GetCalibrationSizeAsGfx()
     byte LayerOpacity { get; set; }                    // = 100
     byte ActiveStrokeOpacity { get; set; }             // = 200
     double Time { get; set; }                          // time windows are evaluated at it (ANIMATION MODEL)
     DrawingCamera Camera { get; set; }                 // null = none
     DebugOverlay DebugOverlay { get; set; }            // live Render only
-    RectangleF LastDrawingRect { get; }                // SKRect GetLastDrawingRectAsSkia()
-    Size LastCanvasSize { get; }                       // SKSizeI GetLastCanvasSizeAsSkia()
+    RectangleF LastDrawingRect { get; }                // GfxRect GetLastDrawingRectAsGfx()
+    Size LastCanvasSize { get; }                       // GfxSizeI GetLastCanvasSizeAsGfx()
     bool IsDisposed { get; }
     void Dispose()
 Caching internals (all automatic): the background image is rescaled once per
@@ -978,12 +1022,12 @@ has a CodeBrix.Imaging-typed form and a Skia-typed form:
     static float ScaleStrokeWidth(float calibratedWidth, Size calibrationSize, RectangleF drawingRect)
 
   Skia-type forms:
-    static SKRect GetDrawingRect(SKSizeI canvasSize, SKSizeI calibrationSize)
-    static SKRect GetDrawingRect(SKSize viewSize, SKSizeI calibrationSize)
-    static SKPointI? ViewPointToCalibrated(SKPoint viewPoint, SKSize viewSize,
-        SKSizeI canvasSize, SKSizeI calibrationSize, bool clampToDrawingArea = false)
-    static SKPoint CalibratedToCanvas(SKPointI calibratedPoint, SKSizeI calibrationSize, SKRect drawingRect)
-    static float ScaleStrokeWidth(float calibratedWidth, SKSizeI calibrationSize, SKRect drawingRect)
+    static GfxRect GetDrawingRect(GfxSizeI canvasSize, GfxSizeI calibrationSize)
+    static GfxRect GetDrawingRect(GfxSize viewSize, GfxSizeI calibrationSize)
+    static GfxPointI? ViewPointToCalibrated(GfxPoint viewPoint, GfxSize viewSize,
+        GfxSizeI canvasSize, GfxSizeI calibrationSize, bool clampToDrawingArea = false)
+    static GfxPoint CalibratedToCanvas(GfxPointI calibratedPoint, GfxSizeI calibrationSize, GfxRect drawingRect)
+    static float ScaleStrokeWidth(float calibratedWidth, GfxSizeI calibrationSize, GfxRect drawingRect)
 
     // Most callers can use the DrawingSession-level GetDrawingRect/ScaleToView
     // sugar instead (see "Overlay positioning helpers" above), which binds
@@ -996,20 +1040,20 @@ Bridge extensions (Extensions)
 ------------------------------
 To CodeBrix.Imaging images (ImagingBridgeExtensions), for further
 processing pipelines:
-    Image<Rgba32> ToImagingImage(this SKImage image)
-    Image<Rgba32> ToImagingImage(this SKBitmap bitmap)
+    Image<Rgba32> ToImagingImage(this GfxImage image)
+    Image<Rgba32> ToImagingImage(this GfxBitmap bitmap)
     Image<Rgba32> ExportImagingImage(this DrawingSession session, Size outputSize, bool includeBackground = true)
-    Image<Rgba32> ExportImagingImage(this DrawingSession session, SKSizeI outputSize, bool includeBackground = true)
+    Image<Rgba32> ExportImagingImage(this DrawingSession session, GfxSizeI outputSize, bool includeBackground = true)
     // Returned images are caller-disposed.
 Between color types (ColorBridgeExtensions):
-    SKColor ToSKColor(this Color color)
-    Color   ToImagingColor(this SKColor color)
+    GfxColor ToGfxColor(this Color color)
+    Color    ToImagingColor(this GfxColor color)
 Between geometry types (GeometryBridgeExtensions) - both directions:
-    SKSizeI  ToSKSizeI(this Size size)          Size       ToImagingSize(this SKSizeI size)
-    SKSize   ToSKSize(this SizeF size)          SizeF      ToImagingSizeF(this SKSize size)
-    SKPointI ToSKPointI(this Point point)       Point      ToImagingPoint(this SKPointI point)
-    SKPoint  ToSKPoint(this PointF point)       PointF     ToImagingPointF(this SKPoint point)
-    SKRect   ToSKRect(this RectangleF rect)     RectangleF ToImagingRectangleF(this SKRect rect)
+    GfxSizeI  ToGfxSizeI(this Size size)       Size       ToImagingSize(this GfxSizeI size)
+    GfxSize   ToGfxSize(this SizeF size)       SizeF      ToImagingSizeF(this GfxSize size)
+    GfxPointI ToGfxPointI(this Point point)    Point      ToImagingPoint(this GfxPointI point)
+    GfxPoint  ToGfxPoint(this PointF point)    PointF     ToImagingPointF(this GfxPoint point)
+    GfxRect   ToGfxRect(this RectangleF rect)  RectangleF ToImagingRectangleF(this GfxRect rect)
     // These are the general-purpose way to move any returned CodeBrix.Imaging
     // value into a Skia type (or vice versa) in a single call.
 
@@ -1075,12 +1119,12 @@ with transforms, keyframe tracks and time windows, and set session.Time.)
 Raw RGBA frames (DrawingSession, DrawingRenderer)
 -------------------------------------------------
     void   ExportPixels(Span<byte> destination, Size outputSize, bool includeBackground = true)
-    void   ExportPixels(Span<byte> destination, SKSizeI outputSize, bool includeBackground = true)
+    void   ExportPixels(Span<byte> destination, GfxSizeI outputSize, bool includeBackground = true)
     void   ExportPixels(Span<byte> destination, Size outputSize, bool includeBackground, SafeAreaOverlay safeAreaOverlay)
     byte[] ExportPixels(Size outputSize, bool includeBackground = true)
-    byte[] ExportPixels(SKSizeI outputSize, bool includeBackground = true)
+    byte[] ExportPixels(GfxSizeI outputSize, bool includeBackground = true)
     byte[] ExportPixels(bool includeBackground = true)          // DefaultExportSize
-    // DrawingRenderer: RenderToPixels(Span<byte>, Size|SKSizeI, layers, includeBackground = true)
+    // DrawingRenderer: RenderToPixels(Span<byte>, Size|GfxSizeI, layers, includeBackground = true)
     //   and RenderToPixels(Span<byte>, Size, layers, includeBackground, SafeAreaOverlay)
 BYTE LAYOUT: four bytes per pixel in R, G, B, A order, rows top to bottom,
 no row padding (stride = width x 4), STRAIGHT (not premultiplied) alpha -
@@ -1157,7 +1201,7 @@ optional extra on filled shapes, through dedicated constructor overloads:
         new PointF(500, 400), 120, Color.FromRgba(255, 220, 160, 160), Color.FromRgba(255, 220, 160, 0))));
 DrawingShape also has: ShapeFill Fill { get; } (null unless a fill was given),
 a protected constructor DrawingShape(float strokeThickness, Color? color,
-ShapeFill fill), and protected static SKPaint CreateFillPaint(SKColor color,
+ShapeFill fill), and protected static GfxPaint CreateFillPaint(GfxColor color,
 ShapeFill fill) for custom shapes (with a fill, the paint is opaque and the
 stops' own alpha is what paints). Outlines always draw in the flat color.
 
@@ -2104,7 +2148,7 @@ Path geometry (Paths)
             Star(center, outerRadius, innerRadius, points, rotation = 0), RoundedPolygon(points, cornerRadius)
         static PathGeometry Parse(string svgPathData); static bool TryParse(string, out PathGeometry)
         string ToSvgPathData()                         // absolute M/L/Q/C/Z, round-trip numbers
-        static FromSkiaPath(SKPath) (conics become quadratics); SKPath ToSkiaPath() (caller disposes)
+        static FromGfxPath(GfxPath) (conics become quadratics); GfxPath ToGfxPath() (caller disposes)
         static readonly Empty; const float DefaultFlattenTolerance
     PathGeometryBuilder: MoveTo, LineTo, QuadraticTo, CubicTo, ArcTo(rx, ry, xAxisRotation, largeArc,
         clockwise, end) (SVG's A), AddArc(center, rx, ry, startAngle, sweepAngle), Close, AddPolygon,
@@ -2289,7 +2333,7 @@ Pictures (Images.ImageSource, Shapes.ImageShape)
 -----------------------------------------------
     ImageSource (IDisposable): static FromEncoded(byte[]), FromFile(path), FromRgba(ReadOnlySpan<byte>, w, h),
         FromBgra(ReadOnlySpan<byte>, w, h), FromImagingImage(Image<Rgba32>), FromPlaneImage(DrawingPlaneImage),
-        FromSkiaBitmap(SKBitmap) (copied, read as straight alpha); Width, Height, Size, IsDisposed, Crop(Rectangle) (a new source),
+        FromGfxBitmap(GfxBitmap) (copied, read as straight alpha); Width, Height, Size, IsDisposed, Crop(Rectangle) (a new source),
         byte[] ToRgba(), Dispose()
     ImageShape(ImageSource source, RectangleF destination, Rectangle? sourceRectangle = null,
         ImageSampling sampling = ImageSampling.Linear, Color? tint = null)
@@ -2469,16 +2513,16 @@ no intermediate type to learn, and none to accidentally depend on.
     bool Load(string path)
     bool FromSvg(string svgMarkup)
     bool IsLoaded { get; }
-    SKPicture Picture { get; }                        // the recorded document; null before a load
+    GfxPicture Picture { get; }                       // the recorded document; null before a load
     DrawingSvgScene Scene { get; }                    // the scene tree; null before a load
-    SKRect Bounds { get; }                            // CSS px at 96 DPI; empty before load;
+    GfxRect Bounds { get; }                           // CSS px at 96 DPI; empty before load;
                                                       //   origin may be non-zero
     SvgUnit DeclaredWidth { get; }                    // what the document ASKED for, in its
     SvgUnit DeclaredHeight { get; }                   //   own unit (e.g. 80 Millimeter)
     IReadOnlyList<DrawingSvgWarning> Warnings { get; } // typed reasons, deduplicated
-    void Render(SKCanvas canvas)                      // onto your own canvas, at its transform
-    SKBitmap RasterizeToBitmap(float scale = 1f, SKColor? backgroundColor = null)
-    byte[] RasterizeToPng(float scale = 1f, SKColor? backgroundColor = null)
+    void Render(GfxCanvas canvas)                     // onto your own canvas, at its transform
+    GfxBitmap RasterizeToBitmap(float scale = 1f, GfxColor? backgroundColor = null)
+    byte[] RasterizeToPng(float scale = 1f, GfxColor? backgroundColor = null)
     void Dispose()
 
     public sealed record DrawingSvgWarning(DrawingSvgWarningKind Kind, string Message)
@@ -2494,8 +2538,8 @@ no intermediate type to learn, and none to accidentally depend on.
                                                       //   FontReplaced
     enum DrawingSvgTextEmission                       // Runs (default), PositionedGlyphs
 
-The engine types are CodeBrix.GraphicsCore.Skia's (SKPicture, SKRect,
-SKCanvas, SKBitmap, SKColor, SKPoint) where the NoSkia package has their
+The engine types are CodeBrix.GraphicsCore.Skia's (GfxPicture, GfxRect,
+GfxCanvas, GfxBitmap, GfxColor, GfxPoint) where the NoSkia package has their
 workalikes (DrawingPicture, DrawingRect, ...); this is the one place in this
 package's API that hands you Skia types beside the session's.
 
@@ -2519,7 +2563,7 @@ LIFETIME: Picture and Scene stay valid after Dispose(), for as long as you
 hold them; the picture is a recorded Skia picture with text already
 turned into glyph outlines.
 
-THE PICTURE. Picture is an SKPicture recorded once, at load: draw it with
+THE PICTURE. Picture is a GfxPicture recorded once, at load: draw it with
 canvas.DrawPicture, scale and place it with the canvas transform (filter
 radii and offsets follow the transform). Unlike the NoSkia package's
 display list it cannot be walked command by command - use the scene tree
@@ -2659,9 +2703,9 @@ anchors. There is no mutation API.
     DrawingSvgNode Root { get; }
     IEnumerable<DrawingSvgNode> Traverse()
     bool TryGetNodeById(string id, out DrawingSvgNode node)
-    IEnumerable<DrawingSvgNode> HitTest(SKPoint point)
-    IEnumerable<DrawingSvgNode> HitTest(SKRect rect)
-    DrawingSvgNode HitTestTopmost(SKPoint point)
+    IEnumerable<DrawingSvgNode> HitTest(GfxPoint point)
+    IEnumerable<DrawingSvgNode> HitTest(GfxRect rect)
+    DrawingSvgNode HitTestTopmost(GfxPoint point)
 
     public sealed class DrawingSvgNode
     DrawingSvgNodeKind Kind { get; }        // Fragment, Group, Anchor, Use, Switch,
@@ -2673,8 +2717,8 @@ anchors. There is no mutation API.
     string Href / Target / Title { get; }   // populated for anchor nodes
     DrawingSvgNode Parent { get; }
     IReadOnlyList<DrawingSvgNode> Children { get; }
-    SKRect GeometryBounds { get; }          // before this node's transform
-    SKRect DocumentBounds { get; }          // after it - same space as Picture.CullRect
+    GfxRect GeometryBounds { get; }         // before this node's transform
+    GfxRect DocumentBounds { get; }         // after it - same space as Picture.CullRect
     Matrix3x2 Transform / TotalTransform { get; }
     bool IsVisible / IsRenderable { get; }
 
@@ -2920,10 +2964,10 @@ content keeps its coverage. With Effects off its filters are left out.
 THIS PACKAGE AND CodeBrix.GraphicsCore.Svg: the SVG assembly adds one
 dependency, CodeBrix.SvgParse.MsplLicenseForever, and nothing else (no
 HarfBuzz - SVG text is laid out by CodeBrix.Imaging). An application may
-reference CodeBrix.GraphicsCore.Svg (SKSvg) and this package together: the
+reference CodeBrix.GraphicsCore.Svg (GfxSvg) and this package together: the
 scene compiler inside this package is internal and its public SVG types live
 in CodeBrix.Imaging.Drawing.Svg, so nothing collides. They are different
-renderers: SKSvg lays text out with HarfBuzz and the fonts its typeface
+renderers: GfxSvg lays text out with HarfBuzz and the fonts its typeface
 providers find, and draws every filter primitive with Skia's own filters;
 DrawingSvg lays text out from the fonts you registered and draws what the
 NoSkia package draws (tiling, morphology, displacement, convolution,
@@ -3996,7 +4040,7 @@ Wipes between two renders (root namespace)
                                WipeEdgeKind Kind; float AngleDegrees; PointF Center }
     wipe.Render(canvas, info, DrawingSession first, SessionRenderOptions firstOptions,
                 DrawingSession second, SessionRenderOptions secondOptions, bool clearCanvas = true)
-    wipe.Render(canvas, info, Action<SKCanvas> drawFirst, Action<SKCanvas> drawSecond, bool clearCanvas = true)
+    wipe.Render(canvas, info, Action<GfxCanvas> drawFirst, Action<GfxCanvas> drawSecond, bool clearCanvas = true)
 A wipe between ANY two renders - two sessions, or one session in two looks
 (flat wiping into the authored drawing, a line drawing into colour). At
 Progress 0 only the first is drawn, at 1 only the second - exactly as a
@@ -5081,7 +5125,7 @@ Program.cs:
 
 For a window, add the GPU pieces of DRAWING ON THE GPU above (the project
 then also needs <AllowUnsafeBlocks>true</AllowUnsafeBlocks> for the WebGPU
-pointer API; CodeBrix.Sdl3 already arrives with CodeBrix.GraphicsCore). For
+pointer API; CodeBrix.Sdl3 already arrives with the platform package). For
 a UI framework that hosts SkiaSharp views (CodeBrix.Platform, WinUI, WPF,
 MAUI), use the SkiaSharp package (CodeBrix.Imaging.Drawing.ApacheLicenseForever)
 instead - its guide carries the hosting recipe.
@@ -5128,7 +5172,7 @@ PERFORMANCE TIPS
   any encode/decode round-trip - use them for camera frames.
 - On a Graphite surface the cost per frame is the CPU work above plus the
   upload of what the session draws as images (its composited scene, at the
-  surface's size). Keep one SKGraphiteContext and one recorder for the
+  surface's size). Keep one GfxGpuContext and one recorder for the
   application's lifetime, snap/insert/submit once per frame (not per
   session), and render several sessions onto one surface before submitting.
 
@@ -5147,13 +5191,13 @@ COMMON PITFALLS TO AVOID
   sees the surface without the drawing. Snap and insert, then request, then
   Submit with Sync = true.
 - An sRGB swapchain or texture format (BGRA8UnormSrgb, often a surface's
-  first format) for a Graphite surface: SKSurface.Create returns null. Use
-  BGRA8Unorm / RGBA8Unorm with the matching SKColorType.
-- Passing SkiaSharp objects (an SkiaSharp SKBitmap, SKCanvas, SKColor) to
-  this package in an application that also uses SkiaSharp: the types have
-  the same names but are different types (compile error, or the wrong
-  overload through an alias). Use CodeBrix.GraphicsCore.Skia's, and move
-  pixels between the two as memory or encoded data.
+  first format) for a Graphite surface: GfxSurface.Create returns null. Use
+  BGRA8Unorm / RGBA8Unorm with the matching GfxColorType.
+- Passing SkiaSharp objects (an SKBitmap, SKCanvas or SKColor) to this
+  package in an application that also uses SkiaSharp: they are different
+  types (compile error). Use CodeBrix.GraphicsCore.Skia's GfxBitmap,
+  GfxCanvas and GfxColor, and move pixels between the two as memory or
+  encoded data.
 - Loading an SVG before registering its fonts, or expecting a system font:
   SVG text is laid out at load from the fonts registered on DrawingSvg.Fonts
   (a registry separate from DrawingSession.Fonts); with none registered,
@@ -5189,13 +5233,13 @@ COMMON PITFALLS TO AVOID
   package in one application makes identical types in identical namespaces
   collide - pick one.
 - Missing the CodeBrix.GraphicsCore platform package (the first drawing call
-  fails to load the CodeBrixSkia native library): add the platform package
-  for each platform the application runs on (INSTALLATION);
+  throws GraphicsCoreNativeLibraryException, which names it): add the platform
+  package for each platform the application runs on (INSTALLATION);
   GraphicsCoreNativeLibraries.EnsureAvailable() at start-up names the
   missing package.
 - Layer names are unique, case-sensitive and trimmed; AddLayer with a
   duplicate name throws ArgumentException.
-- The SKBitmap passed to the CreateForImage(SKBitmap, ...) factories and to
+- The GfxBitmap passed to the CreateForImage(GfxBitmap, ...) factories and to
   the BackgroundImage property stays caller-owned - do not dispose it while
   the session is alive; the byte[] overloads hand ownership to the session.
 - Expecting DrawingPlaneImage arithmetic (Add, Multiply, Clamp, tone curve,
@@ -5447,7 +5491,7 @@ work is asserted byte for byte in PlaneParityTests.cs, the painterly tools in
 PaintingParityTests.cs, the motion and formation tools in
 MotionAndFormationParityTests.cs, the packages' SVG renderers in
 SvgFlavourParityTests.cs; this package against the SkiaSharp package -
-same API, same pixels - in GraphicsCoreFlavourParityTests.cs; and the whole
+same API apart from the names listed under INSTALLATION, same pixels - in GraphicsCoreFlavourParityTests.cs; and the whole
 parity suite again with this package in the SkiaSharp package's seat):
   https://github.com/ellisnet/CodeBrix.Imaging.Drawing/tree/main/tests/CodeBrix.Imaging.Drawing.ParityTests
   https://github.com/ellisnet/CodeBrix.Imaging.Drawing/tree/main/tests/CodeBrix.Imaging.Drawing.GraphicsCore.ParityTests
@@ -5473,7 +5517,7 @@ QUICK REFERENCE CARD
 
     using CodeBrix.Imaging;                      // Color, Size, SizeF, PointF, RectangleF
     using CodeBrix.Imaging.Drawing;              // DrawingSession, DrawingSessionOptions, CalibrationSizing
-    using CodeBrix.Imaging.Drawing.Extensions;   // ExportImagingImage, ToSKColor, ToImagingSize...
+    using CodeBrix.Imaging.Drawing.Extensions;   // ExportImagingImage, ToGfxColor, ToImagingSize...
 
     // create
     var s = new DrawingSession();                                    // 1000x1000 space, transparent
@@ -5488,7 +5532,7 @@ QUICK REFERENCE CARD
     s.GetLayer("Pain"); s.RemoveLayer(l); s.Layers;
     // background / look
     s.SetBackgroundImage(bytes); s.SetBackgroundImage(bgra, w, h, mirrorHorizontally: false);
-    s.BackgroundImage (SKBitmap, caller-owned); s.BackgroundFillColor; s.SurfaceClearColor;
+    s.BackgroundImage (GfxBitmap, caller-owned); s.BackgroundFillColor; s.SurfaceClearColor;
     s.LayerOpacity = 255 /* opaque ink */; s.ActiveStrokeOpacity; s.StrokeWidth = 30f;
     // input (view coords)            // input (normalized 0..1, no Render needed)
     s.PointerPressed(pt, viewSize);   s.PointerPressedNormalized(nx, ny);
@@ -5506,7 +5550,7 @@ QUICK REFERENCE CARD
     s.HasStrokes; s.StrokeCount; s.UndoLastStroke(); s.Clear();
     s.RedrawRequested += (_, _) => canvas.Invalidate(); s.DrawingChanged += ...;
     // export (DefaultExportSize = image pixel size, else CalibrationSize)
-    byte[] png = s.ExportPng(); byte[] jpg = s.ExportJpeg(90); SKImage img = s.ExportImage();
+    byte[] png = s.ExportPng(); byte[] jpg = s.ExportJpeg(90); GfxImage img = s.ExportImage();
     s.ExportPng(new Size(2000, 2000)); s.ExportPng(stream, new Size(1000, 1000));
     Image<Rgba32> im = s.ExportImagingImage(s.DefaultExportSize);
     s.Dispose();
@@ -5622,15 +5666,15 @@ QUICK REFERENCE CARD
     s.DrawCaptions(CaptionTrack.ParseSrt(srtText), new DrawingLayout(size, SafeAreaGuides.BroadcastTitleSafe), new CaptionStyle { Size = 52 });
     // SVG (CodeBrix.Imaging.Drawing.Svg): fonts BEFORE Load, parts animated by element id
     using var svg = new DrawingSvg(); svg.Fonts.RegisterFont(fontPath); svg.Load(path);   // false -> not loadable
-    byte[] png = svg.RasterizeToPng(2f); svg.Render(canvas); svg.Scene.HitTestTopmost(new SKPoint(x, y));
+    byte[] png = svg.RasterizeToPng(2f); svg.Render(canvas); svg.Scene.HitTestTopmost(new GfxPoint(x, y));
     DrawingSvgShape e = s.DrawSvg(svg, new RectangleF(0, 0, 400, 300)); e.GetPart("hand").Rotation = 30;
     e.BindPart(s.Animations, "line", AnimatedProperty.TrimEnd, new FloatTrack { { 0, 0f }, { 2, 1f } });
     // Skia-typed twins (CodeBrix.GraphicsCore.Skia; core session surface only - see
     //   SKIA-TYPE-FREE BY DEFAULT):
-    //   SKColor/SKSizeI/SKSize/SKPoint overloads, Set…(SKColor|SKSizeI) + Get…AsSkia() for
+    //   GfxColor/GfxSizeI/GfxSize/GfxPoint overloads, Set…(GfxColor|GfxSizeI) + Get…AsGfx() for
     //   the core properties; everywhere else convert with the bridge extensions
-    //   ToSKColor/ToImagingColor, ToSKSizeI/ToImagingSize, ToSKSize/ToImagingSizeF,
-    //   ToSKPointI/ToImagingPoint, ToSKPoint/ToImagingPointF, ToSKRect/ToImagingRectangleF.
+    //   ToGfxColor/ToImagingColor, ToGfxSizeI/ToImagingSize, ToGfxSize/ToImagingSizeF,
+    //   ToGfxPointI/ToImagingPoint, ToGfxPoint/ToImagingPointF, ToGfxRect/ToImagingRectangleF.
     // Lottie animations (namespace CodeBrix.Imaging.Drawing.Lottie) - played at the session's time
     using var lottie = DrawingLottie.Load(jsonBytes); foreach (string l in lottie.GetReport()) { Log(l); }
     DrawingLottieShape lo = s.DrawLottie(lottie, new RectangleF(0, 0, 400, 300), DrawingLottieAspect.Meet,

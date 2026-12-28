@@ -72,6 +72,13 @@ public sealed class DrawingLayer
     /// <summary>Gets <see cref="Color"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The layer color as a backend color.</returns>
     public DrawingColor GetColorAsDrawing() => _color;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="Color"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The layer color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetColorAsGfx() => _color;
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKColor GetColorAsSkia() => GetColorAsGfx();
 #else
     /// <summary>Gets <see cref="Color"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The layer color as a SkiaSharp color.</returns>

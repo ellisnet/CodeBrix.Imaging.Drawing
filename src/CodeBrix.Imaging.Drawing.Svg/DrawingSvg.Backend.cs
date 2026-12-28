@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Drawing.Svg.Rendering;
-#if GRAPHICSCORE
-using SkiaSharp = CodeBrix.GraphicsCore.Skia;
-#endif
 
 namespace CodeBrix.Imaging.Drawing.Svg;
 
@@ -40,7 +37,7 @@ public sealed partial class DrawingSvg
     //  which evaluates the filter at the canvas's resolution; any other picture is simply drawn
     internal static void DrawRecorded(DrawingCanvas canvas, DrawingPicture picture)
     {
-        if (SkiaSvgModel.TryGetLive(picture, out SkiaSharp.SKDrawable live))
+        if (SkiaSvgModel.TryGetLive(picture, out SkiaDrawable live))
         {
             canvas.DrawDrawable(live, 0f, 0f);
             return;

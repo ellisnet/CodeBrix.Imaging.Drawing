@@ -286,7 +286,7 @@ CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever package)
 1. CodeBrix.GraphicsCore dependency. These assemblies are compiled from the
    same source files as the CodeBrix.Imaging.Drawing package's two
    assemblies (linked, with a compile symbol that switches their SkiaSharp
-   using directives), and draw through CodeBrix.GraphicsCore, consumed as
+   using directives and type names), and draw through CodeBrix.GraphicsCore, consumed as
    the NuGet package CodeBrix.GraphicsCore.ApacheLicenseForever (license
    expression Apache-2.0 AND BSD-3-Clause, authored by Jeremy Ellis; its
    drawing API is ported from SkiaSharp (MIT), its native libraries - in

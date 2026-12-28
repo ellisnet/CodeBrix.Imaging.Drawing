@@ -8,9 +8,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.PixelFormats;
-#if GRAPHICSCORE
-using SkiaSharp = CodeBrix.GraphicsCore.Skia;
-#endif
 
 namespace CodeBrix.Imaging.Drawing.Svg.Rendering; //was previously: namespace Svg.Skia;
 
@@ -50,14 +47,14 @@ internal sealed class SkiaSvgModel
 
     //Keyed by reference: SKPicture is a record, so the default comparer would fold two
     //  structurally identical but independently recorded pictures into one
-    private readonly Dictionary<SKPicture, SkiaSharp.SKPicture> _converted =
-        new Dictionary<SKPicture, SkiaSharp.SKPicture>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SKPicture, SkiaPicture> _converted =
+        new Dictionary<SKPicture, SkiaPicture>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
     private readonly HashSet<SKPicture> _converting =
         new HashSet<SKPicture>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
-    private readonly Dictionary<SKImage, SkiaSharp.SKImage> _images =
-        new Dictionary<SKImage, SkiaSharp.SKImage>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SKImage, SkiaImage> _images =
+        new Dictionary<SKImage, SkiaImage>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
     //Reports raised while a filter graph is converted, held back until the picture is rendered
     private readonly List<Action> _deferred = new List<Action>();
@@ -68,19 +65,19 @@ internal sealed class SkiaSvgModel
     private readonly Dictionary<SKPicture, bool> _holdsManaged =
         new Dictionary<SKPicture, bool>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
-    private readonly Dictionary<SKPicture, SkiaSharp.SKDrawable> _live =
-        new Dictionary<SKPicture, SkiaSharp.SKDrawable>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SKPicture, SkiaDrawable> _live =
+        new Dictionary<SKPicture, SkiaDrawable>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
     //While a managed filter layer converts the rest of its graph: its evaluated managed nodes
-    private IReadOnlyDictionary<SKImageFilter, SkiaSharp.SKImageFilter> _deviceLeaves;
+    private IReadOnlyDictionary<SKImageFilter, SkiaImageFilter> _deviceLeaves;
 
     //A recorded picture -> the live drawable it stands for (the snapshot of a loaded document, or the
     //  placeholder of a re-recording), and a live drawable -> the managed objects it calls into
-    private static readonly ConditionalWeakTable<SkiaSharp.SKPicture, SkiaSharp.SKDrawable> LivePictures =
-        new ConditionalWeakTable<SkiaSharp.SKPicture, SkiaSharp.SKDrawable>();
+    private static readonly ConditionalWeakTable<SkiaPicture, SkiaDrawable> LivePictures =
+        new ConditionalWeakTable<SkiaPicture, SkiaDrawable>();
 
-    private static readonly ConditionalWeakTable<SkiaSharp.SKDrawable, List<object>> Retained =
-        new ConditionalWeakTable<SkiaSharp.SKDrawable, List<object>>();
+    private static readonly ConditionalWeakTable<SkiaDrawable, List<object>> Retained =
+        new ConditionalWeakTable<SkiaDrawable, List<object>>();
 
     // <summary>Creates a model over the document's asset loader (its font registry outlines every run).</summary>
     // <param name="assetLoader">The loader the document was compiled with.</param>
@@ -118,7 +115,7 @@ internal sealed class SkiaSvgModel
     // <param name="picture">A picture returned by <see cref="Convert"/> or <see cref="ConvertTransient"/>.</param>
     // <param name="drawable">The live drawable.</param>
     // <returns>True when the picture has one.</returns>
-    public static bool TryGetLive(SkiaSharp.SKPicture picture, out SkiaSharp.SKDrawable drawable)
+    public static bool TryGetLive(SkiaPicture picture, out SkiaDrawable drawable)
     {
         drawable = null;
         return picture != null && LivePictures.TryGetValue(picture, out drawable);
@@ -174,18 +171,18 @@ internal sealed class SkiaSvgModel
     // </summary>
     // <param name="picture">The shim picture.</param>
     // <returns>The recorded picture; or <c>null</c> when <paramref name="picture"/> is null.</returns>
-    public SkiaSharp.SKPicture Convert(SKPicture picture)
+    public SkiaPicture Convert(SKPicture picture)
     {
         if (picture == null) { return null; }
         lock (SyncRoot)
         {
-            if (_converted.TryGetValue(picture, out SkiaSharp.SKPicture cached)) { return cached; }
+            if (_converted.TryGetValue(picture, out SkiaPicture cached)) { return cached; }
             if (HoldsManaged(picture))
             {
                 //The snapshot evaluates the managed filters once, at the document's own scale
-                SkiaSharp.SKDrawable live = Live(picture, null);
+                SkiaDrawable live = Live(picture, null);
                 if (live == null) { return null; }
-                SkiaSharp.SKPicture snapshot = live.Snapshot();
+                SkiaPicture snapshot = live.Snapshot();
                 LivePictures.AddOrUpdate(snapshot, live);
                 _converted[picture] = snapshot;
                 return snapshot;
@@ -194,7 +191,7 @@ internal sealed class SkiaSvgModel
 
             try
             {
-                SkiaSharp.SKPicture recorded = Record(picture, null);
+                SkiaPicture recorded = Record(picture, null);
                 _converted[picture] = recorded;
                 return recorded;
             }
@@ -217,7 +214,7 @@ internal sealed class SkiaSvgModel
     // <param name="picture">The picture to record.</param>
     // <param name="transient">Nested pictures that must not be cached either; or <c>null</c>.</param>
     // <returns>The recorded picture; or <c>null</c> when <paramref name="picture"/> is null.</returns>
-    public SkiaSharp.SKPicture ConvertTransient(SKPicture picture, ISet<SKPicture> transient)
+    public SkiaPicture ConvertTransient(SKPicture picture, ISet<SKPicture> transient)
     {
         if (picture == null) { return null; }
         lock (SyncRoot)
@@ -226,9 +223,9 @@ internal sealed class SkiaSvgModel
             {
                 //A re-recording is only ever drawn through the facade, which draws the live
                 //  drawable; the picture is an empty stand-in with the right bounds
-                SkiaSharp.SKDrawable live = RecordLive(picture, transient);
+                SkiaDrawable live = RecordLive(picture, transient);
                 if (live == null) { return null; }
-                SkiaSharp.SKPicture placeholder = Placeholder(ToSKRect(picture.CullRect));
+                SkiaPicture placeholder = Placeholder(ToSKRect(picture.CullRect));
                 LivePictures.AddOrUpdate(placeholder, live);
                 return placeholder;
             }
@@ -244,9 +241,9 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private static SkiaSharp.SKPicture Placeholder(SkiaSharp.SKRect cull)
+    private static SkiaPicture Placeholder(SkiaRect cull)
     {
-        using var recorder = new SkiaSharp.SKPictureRecorder();
+        using var recorder = new SkiaPictureRecorder();
         PreserveCullRect(recorder.BeginRecording(cull), cull);
         return recorder.EndRecording();
     }
@@ -275,26 +272,26 @@ internal sealed class SkiaSvgModel
     }
 
     //The live drawable of a picture that is not re-recorded (cached by identity)
-    private SkiaSharp.SKDrawable Live(SKPicture picture, ISet<SKPicture> transient)
+    private SkiaDrawable Live(SKPicture picture, ISet<SKPicture> transient)
     {
         if (transient != null && transient.Contains(picture)) { return RecordLive(picture, transient); }
-        if (_live.TryGetValue(picture, out SkiaSharp.SKDrawable cached)) { return cached; }
-        SkiaSharp.SKDrawable live = RecordLive(picture, transient);
+        if (_live.TryGetValue(picture, out SkiaDrawable cached)) { return cached; }
+        SkiaDrawable live = RecordLive(picture, transient);
         if (live != null) { _live[picture] = live; }
         return live;
     }
 
     //Records a picture holding managed filter layers as a LIVE drawable: those layers, and the
     //  nested pictures that hold one, stay drawables that run when the recording is drawn
-    private SkiaSharp.SKDrawable RecordLive(SKPicture picture, ISet<SKPicture> transient)
+    private SkiaDrawable RecordLive(SKPicture picture, ISet<SKPicture> transient)
     {
         if (!_converting.Add(picture)) { return null; }
         try
         {
-            SkiaSharp.SKRect cull = ToSKRect(picture.CullRect);
+            SkiaRect cull = ToSKRect(picture.CullRect);
             var retained = new List<object>();
-            using var recorder = new SkiaSharp.SKPictureRecorder();
-            SkiaSharp.SKCanvas canvas = recorder.BeginRecording(cull);
+            using var recorder = new SkiaPictureRecorder();
+            SkiaCanvas canvas = recorder.BeginRecording(cull);
             if (picture.Commands is { Count: > 0 })
             {
                 DrawLive(picture.Commands, 0, picture.Commands.Count, canvas, transient, cull, retained);
@@ -303,7 +300,7 @@ internal sealed class SkiaSvgModel
             {
                 PreserveCullRect(canvas, cull);
             }
-            SkiaSharp.SKDrawable live = recorder.EndRecordingAsDrawable();
+            SkiaDrawable live = recorder.EndRecordingAsDrawable();
             Retained.AddOrUpdate(live, retained);
             return live;
         }
@@ -313,8 +310,8 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private void DrawLive(IList<CanvasCommand> commands, int start, int end, SkiaSharp.SKCanvas canvas, ISet<SKPicture> transient,
-        SkiaSharp.SKRect cull, List<object> retained)
+    private void DrawLive(IList<CanvasCommand> commands, int start, int end, SkiaCanvas canvas, ISet<SKPicture> transient,
+        SkiaRect cull, List<object> retained)
     {
         for (int i = start; i < end; i++)
         {
@@ -326,13 +323,13 @@ internal sealed class SkiaSvgModel
                 //  that evaluates the filter when it is drawn
                 int close = MatchingRestore(commands, i, end);
                 //The compiler clips to the filter region right before it opens a filter layer
-                SkiaSharp.SKRect bounds = i > start && commands[i - 1] is ClipRectCanvasCommand regionClip
+                SkiaRect bounds = i > start && commands[i - 1] is ClipRectCanvasCommand regionClip
                     ? ToSKRect(regionClip.Rect)
                     : cull;
-                using var recorder = new SkiaSharp.SKPictureRecorder();
-                SkiaSharp.SKCanvas inner = recorder.BeginRecording(cull);
+                using var recorder = new SkiaPictureRecorder();
+                SkiaCanvas inner = recorder.BeginRecording(cull);
                 DrawLive(commands, i + 1, close, inner, transient, cull, retained);
-                SkiaSharp.SKDrawable content = recorder.EndRecordingAsDrawable();
+                SkiaDrawable content = recorder.EndRecordingAsDrawable();
                 byte alpha = layer.Paint.Color is { } color ? color.Alpha : (byte)255;
                 var drawable = new SkiaManagedFilterLayer(this, graph, content, bounds, alpha, ToSKBlendMode(layer.Paint.BlendMode));
                 retained.Add(content);
@@ -343,7 +340,7 @@ internal sealed class SkiaSvgModel
             }
             if (command is DrawPictureCanvasCommand nested && HoldsManaged(nested.Picture))
             {
-                SkiaSharp.SKDrawable live = Live(nested.Picture, transient);
+                SkiaDrawable live = Live(nested.Picture, transient);
                 if (live != null)
                 {
                     retained.Add(live);
@@ -384,9 +381,9 @@ internal sealed class SkiaSvgModel
     // <param name="graph">The shim graph (or a part of it).</param>
     // <param name="leaves">The evaluated managed nodes, by identity.</param>
     // <returns>The SkiaSharp filter; null for the layer's own content.</returns>
-    public SkiaSharp.SKImageFilter ToDeviceImageFilter(SKImageFilter graph, IReadOnlyDictionary<SKImageFilter, SkiaSharp.SKImageFilter> leaves)
+    public SkiaImageFilter ToDeviceImageFilter(SKImageFilter graph, IReadOnlyDictionary<SKImageFilter, SkiaImageFilter> leaves)
     {
-        IReadOnlyDictionary<SKImageFilter, SkiaSharp.SKImageFilter> previous = _deviceLeaves;
+        IReadOnlyDictionary<SKImageFilter, SkiaImageFilter> previous = _deviceLeaves;
         _deviceLeaves = leaves;
         try
         {
@@ -398,11 +395,11 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private SkiaSharp.SKPicture Record(SKPicture picture, ISet<SKPicture> transient)
+    private SkiaPicture Record(SKPicture picture, ISet<SKPicture> transient)
     {
-        SkiaSharp.SKRect cull = ToSKRect(picture.CullRect);
-        using var recorder = new SkiaSharp.SKPictureRecorder();
-        SkiaSharp.SKCanvas canvas = recorder.BeginRecording(cull);
+        SkiaRect cull = ToSKRect(picture.CullRect);
+        using var recorder = new SkiaPictureRecorder();
+        SkiaCanvas canvas = recorder.BeginRecording(cull);
         if (picture.Commands is { Count: > 0 })
         {
             foreach (CanvasCommand command in picture.Commands)
@@ -418,31 +415,31 @@ internal sealed class SkiaSvgModel
         return recorder.EndRecording();
     }
 
-    private static void PreserveCullRect(SkiaSharp.SKCanvas canvas, SkiaSharp.SKRect rect)
+    private static void PreserveCullRect(SkiaCanvas canvas, SkiaRect rect)
     {
-        using var paint = new SkiaSharp.SKPaint
+        using var paint = new SkiaPaint
         {
-            Color = new SkiaSharp.SKColor(0, 0, 0, 0),
+            Color = new SkiaColor(0, 0, 0, 0),
             IsAntialias = false,
-            Style = SkiaSharp.SKPaintStyle.Fill,
+            Style = SkiaPaintStyle.Fill,
         };
         canvas.DrawRect(rect, paint);
     }
 
-    private void Draw(CanvasCommand command, SkiaSharp.SKCanvas canvas, ISet<SKPicture> transient)
+    private void Draw(CanvasCommand command, SkiaCanvas canvas, ISet<SKPicture> transient)
     {
         switch (command)
         {
             case ClipPathCanvasCommand clipPathCanvasCommand:
             {
                 if (clipPathCanvasCommand.ClipPath == null) { break; }
-                var clips = new List<(SkiaSharp.SKPath Path, SkiaSharp.SKClipOperation Operation)>();
+                var clips = new List<(SkiaPath Path, SkiaClipOperation Operation)>();
                 ShimPathConverter.CollectClipPaths(
                     clipPathCanvasCommand.ClipPath,
                     Matrix3x2.Identity,
                     ShimPathConverter.ToClipOperation(clipPathCanvasCommand.Operation),
                     clips);
-                foreach ((SkiaSharp.SKPath path, SkiaSharp.SKClipOperation operation) in clips)
+                foreach ((SkiaPath path, SkiaClipOperation operation) in clips)
                 {
                     using (path)
                     {
@@ -467,7 +464,7 @@ internal sealed class SkiaSvgModel
             {
                 //The recorded DELTA, never the recorded total, so a transform already on the
                 //  canvas - output scaling, placement - survives the replay
-                SkiaSharp.SKMatrix delta = ToSKMatrix(setMatrixCanvasCommand.DeltaMatrix);
+                SkiaMatrix delta = ToSKMatrix(setMatrixCanvasCommand.DeltaMatrix);
                 canvas.Concat(in delta);
                 break;
             }
@@ -475,7 +472,7 @@ internal sealed class SkiaSvgModel
             {
                 if (saveLayerCanvasCommand.Paint != null)
                 {
-                    using SkiaSharp.SKPaint layerPaint = ToSKPaint(saveLayerCanvasCommand.Paint);
+                    using SkiaPaint layerPaint = ToSKPaint(saveLayerCanvasCommand.Paint);
                     canvas.SaveLayer(layerPaint);
                 }
                 else
@@ -486,9 +483,9 @@ internal sealed class SkiaSvgModel
             }
             case DrawImageCanvasCommand drawImageCanvasCommand:
             {
-                SkiaSharp.SKImage image = ToSKImage(drawImageCanvasCommand.Image);
+                SkiaImage image = ToSKImage(drawImageCanvasCommand.Image);
                 if (image == null) { break; }
-                using SkiaSharp.SKPaint imagePaint = ToSKPaint(drawImageCanvasCommand.Paint);
+                using SkiaPaint imagePaint = ToSKPaint(drawImageCanvasCommand.Paint);
                 canvas.DrawImage(
                     image,
                     ToSKRect(drawImageCanvasCommand.Source),
@@ -500,7 +497,7 @@ internal sealed class SkiaSvgModel
             case DrawPictureCanvasCommand drawPictureCanvasCommand:
             {
                 SKPicture nestedShim = drawPictureCanvasCommand.Picture;
-                SkiaSharp.SKPicture nested = transient != null && nestedShim != null && transient.Contains(nestedShim)
+                SkiaPicture nested = transient != null && nestedShim != null && transient.Contains(nestedShim)
                     ? ConvertTransient(nestedShim, transient)
                     : Convert(nestedShim);
                 if (nested != null) { canvas.DrawPicture(nested); }
@@ -509,8 +506,8 @@ internal sealed class SkiaSvgModel
             case DrawPathCanvasCommand drawPathCanvasCommand:
             {
                 if (drawPathCanvasCommand.Path == null || drawPathCanvasCommand.Paint == null) { break; }
-                using SkiaSharp.SKPath path = ShimPathConverter.ToPath(drawPathCanvasCommand.Path, null);
-                using SkiaSharp.SKPaint paint = ToSKPaint(drawPathCanvasCommand.Paint);
+                using SkiaPath path = ShimPathConverter.ToPath(drawPathCanvasCommand.Path, null);
+                using SkiaPaint paint = ToSKPaint(drawPathCanvasCommand.Paint);
                 canvas.DrawPath(path, paint);
                 break;
             }
@@ -532,14 +529,14 @@ internal sealed class SkiaSvgModel
     //A run, as the managed backend's text command outlines it: the whole run at its origin
     //  with the paint's own alignment, or - for positioned emission - each code point
     //  left-aligned at the advance of everything before it in the run
-    private void DrawText(DrawTextCanvasCommand command, SkiaSharp.SKCanvas canvas)
+    private void DrawText(DrawTextCanvasCommand command, SkiaCanvas canvas)
     {
         if (command.Paint == null) { return; }
         string text = command.Text;
         if (String.IsNullOrEmpty(text)) { return; }
 
         SKPaint layout = ToLayoutPaint(command.Paint, null);
-        using SkiaSharp.SKPaint paint = ToSKPaint(command.Paint);
+        using SkiaPaint paint = ToSKPaint(command.Paint);
 
         if (TextEmission != DrawingSvgTextEmission.PositionedGlyphs)
         {
@@ -569,7 +566,7 @@ internal sealed class SkiaSvgModel
 
     //Positioned code points: the compiler has already resolved the run's anchoring into the
     //  positions, so every code point draws left-aligned at its own position
-    private void DrawTextBlob(DrawTextBlobCanvasCommand command, SkiaSharp.SKCanvas canvas)
+    private void DrawTextBlob(DrawTextBlobCanvasCommand command, SkiaCanvas canvas)
     {
         SKTextBlob blob = command.TextBlob;
         if (blob?.Text == null || blob.Points == null)
@@ -583,7 +580,7 @@ internal sealed class SkiaSvgModel
         if (command.Paint == null) { return; }
 
         SKPaint left = ToLayoutPaint(command.Paint, SKTextAlign.Left);
-        using SkiaSharp.SKPaint paint = ToSKPaint(command.Paint);
+        using SkiaPaint paint = ToSKPaint(command.Paint);
         string text = blob.Text;
         var pointIndex = 0;
         for (int i = 0; i < text.Length && pointIndex < blob.Points.Length; pointIndex++)
@@ -598,10 +595,10 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private static void FillOutline(SKPath shimOutline, SkiaSharp.SKPaint paint, SkiaSharp.SKCanvas canvas)
+    private static void FillOutline(SKPath shimOutline, SkiaPaint paint, SkiaCanvas canvas)
     {
         if (shimOutline == null || paint == null) { return; }
-        using SkiaSharp.SKPath outline = ShimPathConverter.ToPath(shimOutline, null);
+        using SkiaPath outline = ShimPathConverter.ToPath(shimOutline, null);
         if (outline == null || outline.IsEmpty) { return; }
         canvas.DrawPath(outline, paint);
     }
@@ -640,18 +637,18 @@ internal sealed class SkiaSvgModel
         return layout;
     }
 
-    private SkiaSharp.SKImage ToSKImage(SKImage image)
+    private SkiaImage ToSKImage(SKImage image)
     {
         if (image?.Data == null) { return null; }
-        if (_images.TryGetValue(image, out SkiaSharp.SKImage cached)) { return cached; }
-        SkiaSharp.SKImage decoded = Decode(image.Data);
+        if (_images.TryGetValue(image, out SkiaImage cached)) { return cached; }
+        SkiaImage decoded = Decode(image.Data);
         if (decoded != null) { _images[image] = decoded; }
         return decoded;
     }
 
     //Embedded images are decoded by CodeBrix.Imaging, as the managed backend decodes them, and
     //  handed to SkiaSharp as unpremultiplied RGBA - the same pixels in both packages
-    private static SkiaSharp.SKImage Decode(byte[] encoded)
+    private static SkiaImage Decode(byte[] encoded)
     {
         if (encoded == null || encoded.Length == 0) { return null; }
         try
@@ -659,11 +656,11 @@ internal sealed class SkiaSvgModel
             using Image<Rgba32> image = Image.Load<Rgba32>(encoded);
             var rgba = new byte[image.Width * image.Height * 4];
             image.CopyPixelDataTo(rgba);
-            var info = new SkiaSharp.SKImageInfo(image.Width, image.Height,
-                SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
-            using var bitmap = new SkiaSharp.SKBitmap(info);
+            var info = new SkiaImageInfo(image.Width, image.Height,
+                SkiaColorType.Rgba8888, SkiaAlphaType.Unpremul);
+            using var bitmap = new SkiaBitmap(info);
             Marshal.Copy(rgba, 0, bitmap.GetPixels(), rgba.Length);
-            return SkiaSharp.SKImage.FromPixelCopy(bitmap.PeekPixels());
+            return SkiaImage.FromPixelCopy(bitmap.PeekPixels());
         }
         catch (Exception)
         {
@@ -672,138 +669,138 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private static SkiaSharp.SKRect ToSKRect(SKRect rect) => new SkiaSharp.SKRect(rect.Left, rect.Top, rect.Right, rect.Bottom);
+    private static SkiaRect ToSKRect(SKRect rect) => new SkiaRect(rect.Left, rect.Top, rect.Right, rect.Bottom);
 
-    private static SkiaSharp.SKPoint ToSKPoint(SKPoint point) => new SkiaSharp.SKPoint(point.X, point.Y);
+    private static SkiaPoint ToSKPoint(SKPoint point) => new SkiaPoint(point.X, point.Y);
 
-    private static SkiaSharp.SKColor ToSKColor(SKColor color) => new SkiaSharp.SKColor(color.Red, color.Green, color.Blue, color.Alpha);
+    private static SkiaColor ToSKColor(SKColor color) => new SkiaColor(color.Red, color.Green, color.Blue, color.Alpha);
 
     //Rounded to 8-bit exactly as the managed backend rounds a floating-point stop colour
-    private static SkiaSharp.SKColor ToSKColor(SKColorF color)
+    private static SkiaColor ToSKColor(SKColorF color)
     {
-        return new SkiaSharp.SKColor(
+        return new SkiaColor(
             (byte)Math.Clamp((int)((color.Red * 255f) + 0.5f), 0, 255),
             (byte)Math.Clamp((int)((color.Green * 255f) + 0.5f), 0, 255),
             (byte)Math.Clamp((int)((color.Blue * 255f) + 0.5f), 0, 255),
             (byte)Math.Clamp((int)((color.Alpha * 255f) + 0.5f), 0, 255));
     }
 
-    private static SkiaSharp.SKColor[] ToSKColors(SKColorF[] colors)
+    private static SkiaColor[] ToSKColors(SKColorF[] colors)
     {
-        var result = new SkiaSharp.SKColor[colors.Length];
+        var result = new SkiaColor[colors.Length];
         for (int i = 0; i < colors.Length; i++) { result[i] = ToSKColor(colors[i]); }
         return result;
     }
 
     //Affine only - the shim's perspective values are dropped, as in the managed backend
-    private static SkiaSharp.SKMatrix ToSKMatrix(SKMatrix matrix)
+    private static SkiaMatrix ToSKMatrix(SKMatrix matrix)
     {
         Matrix3x2 m = ShimPathConverter.ToMatrix(matrix);
-        return new SkiaSharp.SKMatrix(m.M11, m.M21, m.M31, m.M12, m.M22, m.M32, 0f, 0f, 1f);
+        return new SkiaMatrix(m.M11, m.M21, m.M31, m.M12, m.M22, m.M32, 0f, 0f, 1f);
     }
 
-    private static SkiaSharp.SKPaintStyle ToSKPaintStyle(SKPaintStyle paintStyle)
+    private static SkiaPaintStyle ToSKPaintStyle(SKPaintStyle paintStyle)
     {
         return paintStyle switch
         {
-            SKPaintStyle.Fill => SkiaSharp.SKPaintStyle.Fill,
-            SKPaintStyle.Stroke => SkiaSharp.SKPaintStyle.Stroke,
-            SKPaintStyle.StrokeAndFill => SkiaSharp.SKPaintStyle.StrokeAndFill,
-            _ => SkiaSharp.SKPaintStyle.Fill
+            SKPaintStyle.Fill => SkiaPaintStyle.Fill,
+            SKPaintStyle.Stroke => SkiaPaintStyle.Stroke,
+            SKPaintStyle.StrokeAndFill => SkiaPaintStyle.StrokeAndFill,
+            _ => SkiaPaintStyle.Fill
         };
     }
 
-    private static SkiaSharp.SKStrokeCap ToSKStrokeCap(SKStrokeCap strokeCap)
+    private static SkiaStrokeCap ToSKStrokeCap(SKStrokeCap strokeCap)
     {
         return strokeCap switch
         {
-            SKStrokeCap.Butt => SkiaSharp.SKStrokeCap.Butt,
-            SKStrokeCap.Round => SkiaSharp.SKStrokeCap.Round,
-            SKStrokeCap.Square => SkiaSharp.SKStrokeCap.Square,
-            _ => SkiaSharp.SKStrokeCap.Butt
+            SKStrokeCap.Butt => SkiaStrokeCap.Butt,
+            SKStrokeCap.Round => SkiaStrokeCap.Round,
+            SKStrokeCap.Square => SkiaStrokeCap.Square,
+            _ => SkiaStrokeCap.Butt
         };
     }
 
-    private static SkiaSharp.SKStrokeJoin ToSKStrokeJoin(SKStrokeJoin strokeJoin)
+    private static SkiaStrokeJoin ToSKStrokeJoin(SKStrokeJoin strokeJoin)
     {
         return strokeJoin switch
         {
-            SKStrokeJoin.Miter => SkiaSharp.SKStrokeJoin.Miter,
-            SKStrokeJoin.Round => SkiaSharp.SKStrokeJoin.Round,
-            SKStrokeJoin.Bevel => SkiaSharp.SKStrokeJoin.Bevel,
-            _ => SkiaSharp.SKStrokeJoin.Miter
+            SKStrokeJoin.Miter => SkiaStrokeJoin.Miter,
+            SKStrokeJoin.Round => SkiaStrokeJoin.Round,
+            SKStrokeJoin.Bevel => SkiaStrokeJoin.Bevel,
+            _ => SkiaStrokeJoin.Miter
         };
     }
 
-    private static SkiaSharp.SKShaderTileMode ToSKShaderTileMode(SKShaderTileMode shaderTileMode)
+    private static SkiaShaderTileMode ToSKShaderTileMode(SKShaderTileMode shaderTileMode)
     {
         return shaderTileMode switch
         {
-            SKShaderTileMode.Clamp => SkiaSharp.SKShaderTileMode.Clamp,
-            SKShaderTileMode.Repeat => SkiaSharp.SKShaderTileMode.Repeat,
-            SKShaderTileMode.Mirror => SkiaSharp.SKShaderTileMode.Mirror,
-            SKShaderTileMode.Decal => SkiaSharp.SKShaderTileMode.Decal,
-            _ => SkiaSharp.SKShaderTileMode.Clamp
+            SKShaderTileMode.Clamp => SkiaShaderTileMode.Clamp,
+            SKShaderTileMode.Repeat => SkiaShaderTileMode.Repeat,
+            SKShaderTileMode.Mirror => SkiaShaderTileMode.Mirror,
+            SKShaderTileMode.Decal => SkiaShaderTileMode.Decal,
+            _ => SkiaShaderTileMode.Clamp
         };
     }
 
-    private static SkiaSharp.SKBlendMode ToSKBlendMode(SKBlendMode blendMode)
+    private static SkiaBlendMode ToSKBlendMode(SKBlendMode blendMode)
     {
         return blendMode switch
         {
-            SKBlendMode.Clear => SkiaSharp.SKBlendMode.Clear,
-            SKBlendMode.Src => SkiaSharp.SKBlendMode.Src,
-            SKBlendMode.Dst => SkiaSharp.SKBlendMode.Dst,
-            SKBlendMode.SrcOver => SkiaSharp.SKBlendMode.SrcOver,
-            SKBlendMode.DstOver => SkiaSharp.SKBlendMode.DstOver,
-            SKBlendMode.SrcIn => SkiaSharp.SKBlendMode.SrcIn,
-            SKBlendMode.DstIn => SkiaSharp.SKBlendMode.DstIn,
-            SKBlendMode.SrcOut => SkiaSharp.SKBlendMode.SrcOut,
-            SKBlendMode.DstOut => SkiaSharp.SKBlendMode.DstOut,
-            SKBlendMode.SrcATop => SkiaSharp.SKBlendMode.SrcATop,
-            SKBlendMode.DstATop => SkiaSharp.SKBlendMode.DstATop,
-            SKBlendMode.Xor => SkiaSharp.SKBlendMode.Xor,
-            SKBlendMode.Plus => SkiaSharp.SKBlendMode.Plus,
-            SKBlendMode.Modulate => SkiaSharp.SKBlendMode.Modulate,
-            SKBlendMode.Screen => SkiaSharp.SKBlendMode.Screen,
-            SKBlendMode.Overlay => SkiaSharp.SKBlendMode.Overlay,
-            SKBlendMode.Darken => SkiaSharp.SKBlendMode.Darken,
-            SKBlendMode.Lighten => SkiaSharp.SKBlendMode.Lighten,
-            SKBlendMode.ColorDodge => SkiaSharp.SKBlendMode.ColorDodge,
-            SKBlendMode.ColorBurn => SkiaSharp.SKBlendMode.ColorBurn,
-            SKBlendMode.HardLight => SkiaSharp.SKBlendMode.HardLight,
-            SKBlendMode.SoftLight => SkiaSharp.SKBlendMode.SoftLight,
-            SKBlendMode.Difference => SkiaSharp.SKBlendMode.Difference,
-            SKBlendMode.Exclusion => SkiaSharp.SKBlendMode.Exclusion,
-            SKBlendMode.Multiply => SkiaSharp.SKBlendMode.Multiply,
-            SKBlendMode.Hue => SkiaSharp.SKBlendMode.Hue,
-            SKBlendMode.Saturation => SkiaSharp.SKBlendMode.Saturation,
-            SKBlendMode.Color => SkiaSharp.SKBlendMode.Color,
-            SKBlendMode.Luminosity => SkiaSharp.SKBlendMode.Luminosity,
-            _ => SkiaSharp.SKBlendMode.Clear
+            SKBlendMode.Clear => SkiaBlendMode.Clear,
+            SKBlendMode.Src => SkiaBlendMode.Src,
+            SKBlendMode.Dst => SkiaBlendMode.Dst,
+            SKBlendMode.SrcOver => SkiaBlendMode.SrcOver,
+            SKBlendMode.DstOver => SkiaBlendMode.DstOver,
+            SKBlendMode.SrcIn => SkiaBlendMode.SrcIn,
+            SKBlendMode.DstIn => SkiaBlendMode.DstIn,
+            SKBlendMode.SrcOut => SkiaBlendMode.SrcOut,
+            SKBlendMode.DstOut => SkiaBlendMode.DstOut,
+            SKBlendMode.SrcATop => SkiaBlendMode.SrcATop,
+            SKBlendMode.DstATop => SkiaBlendMode.DstATop,
+            SKBlendMode.Xor => SkiaBlendMode.Xor,
+            SKBlendMode.Plus => SkiaBlendMode.Plus,
+            SKBlendMode.Modulate => SkiaBlendMode.Modulate,
+            SKBlendMode.Screen => SkiaBlendMode.Screen,
+            SKBlendMode.Overlay => SkiaBlendMode.Overlay,
+            SKBlendMode.Darken => SkiaBlendMode.Darken,
+            SKBlendMode.Lighten => SkiaBlendMode.Lighten,
+            SKBlendMode.ColorDodge => SkiaBlendMode.ColorDodge,
+            SKBlendMode.ColorBurn => SkiaBlendMode.ColorBurn,
+            SKBlendMode.HardLight => SkiaBlendMode.HardLight,
+            SKBlendMode.SoftLight => SkiaBlendMode.SoftLight,
+            SKBlendMode.Difference => SkiaBlendMode.Difference,
+            SKBlendMode.Exclusion => SkiaBlendMode.Exclusion,
+            SKBlendMode.Multiply => SkiaBlendMode.Multiply,
+            SKBlendMode.Hue => SkiaBlendMode.Hue,
+            SKBlendMode.Saturation => SkiaBlendMode.Saturation,
+            SKBlendMode.Color => SkiaBlendMode.Color,
+            SKBlendMode.Luminosity => SkiaBlendMode.Luminosity,
+            _ => SkiaBlendMode.Clear
         };
     }
 
-    private static SkiaSharp.SKSamplingOptions ToSKSamplingOptions(SKFilterQuality filterQuality)
+    private static SkiaSamplingOptions ToSKSamplingOptions(SKFilterQuality filterQuality)
     {
         return filterQuality switch
         {
-            SKFilterQuality.None => new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest),
-            SKFilterQuality.Low => new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear),
-            SKFilterQuality.Medium => new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.Linear),
-            SKFilterQuality.High => new SkiaSharp.SKSamplingOptions(SkiaSharp.SKCubicResampler.Mitchell),
-            _ => new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest)
+            SKFilterQuality.None => new SkiaSamplingOptions(SkiaFilterMode.Nearest),
+            SKFilterQuality.Low => new SkiaSamplingOptions(SkiaFilterMode.Linear),
+            SKFilterQuality.Medium => new SkiaSamplingOptions(SkiaFilterMode.Linear, SkiaMipmapMode.Linear),
+            SKFilterQuality.High => new SkiaSamplingOptions(SkiaCubicResampler.Mitchell),
+            _ => new SkiaSamplingOptions(SkiaFilterMode.Nearest)
         };
     }
 
-    private SkiaSharp.SKPaint ToSKPaint(SKPaint paint)
+    private SkiaPaint ToSKPaint(SKPaint paint)
     {
         if (paint == null) { return null; }
 
         //Typeface/text properties, dithering, LCD rendering and filter quality are not paint
         //  properties here, as in the managed backend (filter quality is honoured when images
         //  are drawn)
-        return new SkiaSharp.SKPaint
+        return new SkiaPaint
         {
             Style = ToSKPaintStyle(paint.Style),
             IsAntialias = paint.IsAntialias,
@@ -811,7 +808,7 @@ internal sealed class SkiaSvgModel
             StrokeCap = ToSKStrokeCap(paint.StrokeCap),
             StrokeJoin = ToSKStrokeJoin(paint.StrokeJoin),
             StrokeMiter = paint.StrokeMiter,
-            Color = paint.Color is { } color ? ToSKColor(color) : SkiaSharp.SKColor.Empty,
+            Color = paint.Color is { } color ? ToSKColor(color) : SkiaColor.Empty,
             Shader = ToSKShader(paint.Shader),
             ColorFilter = ToSKColorFilter(paint.ColorFilter),
             ImageFilter = ToSKFilterGraph(paint.ImageFilter),
@@ -827,50 +824,50 @@ internal sealed class SkiaSvgModel
         if (callback != null) { Report(() => callback(shader)); }
     }
 
-    private SkiaSharp.SKShader ToSKShader(SKShader shader)
+    private SkiaShader ToSKShader(SKShader shader)
     {
         switch (shader)
         {
             case ColorShader colorShader:
                 //Colour space dropped: everything is sRGB, as in the managed backend
-                return SkiaSharp.SKShader.CreateColor(ToSKColor(colorShader.Color));
+                return SkiaShader.CreateColor(ToSKColor(colorShader.Color));
             case LinearGradientShader linear:
             {
                 if (linear.Colors == null || linear.Colors.Length == 0 || linear.ColorPos == null) { return null; }
                 return linear.LocalMatrix is { } local
-                    ? SkiaSharp.SKShader.CreateLinearGradient(ToSKPoint(linear.Start), ToSKPoint(linear.End),
+                    ? SkiaShader.CreateLinearGradient(ToSKPoint(linear.Start), ToSKPoint(linear.End),
                         ToSKColors(linear.Colors), linear.ColorPos, ToSKShaderTileMode(linear.Mode), ToSKMatrix(local))
-                    : SkiaSharp.SKShader.CreateLinearGradient(ToSKPoint(linear.Start), ToSKPoint(linear.End),
+                    : SkiaShader.CreateLinearGradient(ToSKPoint(linear.Start), ToSKPoint(linear.End),
                         ToSKColors(linear.Colors), linear.ColorPos, ToSKShaderTileMode(linear.Mode));
             }
             case RadialGradientShader radial:
             {
                 if (radial.Colors == null || radial.Colors.Length == 0 || radial.ColorPos == null) { return null; }
                 return radial.LocalMatrix is { } local
-                    ? SkiaSharp.SKShader.CreateRadialGradient(ToSKPoint(radial.Center), radial.Radius,
+                    ? SkiaShader.CreateRadialGradient(ToSKPoint(radial.Center), radial.Radius,
                         ToSKColors(radial.Colors), radial.ColorPos, ToSKShaderTileMode(radial.Mode), ToSKMatrix(local))
-                    : SkiaSharp.SKShader.CreateRadialGradient(ToSKPoint(radial.Center), radial.Radius,
+                    : SkiaShader.CreateRadialGradient(ToSKPoint(radial.Center), radial.Radius,
                         ToSKColors(radial.Colors), radial.ColorPos, ToSKShaderTileMode(radial.Mode));
             }
             case TwoPointConicalGradientShader conical:
             {
                 if (conical.Colors == null || conical.Colors.Length == 0 || conical.ColorPos == null) { return null; }
                 return conical.LocalMatrix is { } local
-                    ? SkiaSharp.SKShader.CreateTwoPointConicalGradient(ToSKPoint(conical.Start), conical.StartRadius,
+                    ? SkiaShader.CreateTwoPointConicalGradient(ToSKPoint(conical.Start), conical.StartRadius,
                         ToSKPoint(conical.End), conical.EndRadius, ToSKColors(conical.Colors), conical.ColorPos,
                         ToSKShaderTileMode(conical.Mode), ToSKMatrix(local))
-                    : SkiaSharp.SKShader.CreateTwoPointConicalGradient(ToSKPoint(conical.Start), conical.StartRadius,
+                    : SkiaShader.CreateTwoPointConicalGradient(ToSKPoint(conical.Start), conical.StartRadius,
                         ToSKPoint(conical.End), conical.EndRadius, ToSKColors(conical.Colors), conical.ColorPos,
                         ToSKShaderTileMode(conical.Mode));
             }
             case PictureShader pictureShader:
             {
                 //A pattern: its tile is itself a compiled picture, recorded through the same cache
-                SkiaSharp.SKPicture tile = pictureShader.Src != null ? Convert(pictureShader.Src) : null;
+                SkiaPicture tile = pictureShader.Src != null ? Convert(pictureShader.Src) : null;
                 if (tile == null) { return null; }
-                SkiaSharp.SKRect tileRect = ToSKRect(pictureShader.Tile);
+                SkiaRect tileRect = ToSKRect(pictureShader.Tile);
                 if (tileRect.Width <= 0 || tileRect.Height <= 0) { return null; }
-                return SkiaSharp.SKShader.CreatePicture(tile,
+                return SkiaShader.CreatePicture(tile,
                     ToSKShaderTileMode(pictureShader.TmX), ToSKShaderTileMode(pictureShader.TmY),
                     ToSKMatrix(pictureShader.LocalMatrix), tileRect);
             }
@@ -884,32 +881,32 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private static SkiaSharp.SKColorFilter ToSKColorFilter(SKColorFilter colorFilter)
+    private static SkiaColorFilter ToSKColorFilter(SKColorFilter colorFilter)
     {
         switch (colorFilter)
         {
             case BlendModeColorFilter blendModeColorFilter:
-                return SkiaSharp.SKColorFilter.CreateBlendMode(
+                return SkiaColorFilter.CreateBlendMode(
                     ToSKColor(blendModeColorFilter.Color), ToSKBlendMode(blendModeColorFilter.Mode));
             case ColorMatrixColorFilter colorMatrixColorFilter:
                 if (colorMatrixColorFilter.Matrix == null || colorMatrixColorFilter.Matrix.Length != 20) { return null; }
-                return SkiaSharp.SKColorFilter.CreateColorMatrix(colorMatrixColorFilter.Matrix);
+                return SkiaColorFilter.CreateColorMatrix(colorMatrixColorFilter.Matrix);
             case LumaColorColorFilter _:
-                return SkiaSharp.SKColorFilter.CreateLumaColor();
+                return SkiaColorFilter.CreateLumaColor();
             case TableColorFilter tableColorFilter:
                 if (tableColorFilter.TableA == null || tableColorFilter.TableR == null
                     || tableColorFilter.TableG == null || tableColorFilter.TableB == null)
                 {
                     return null;
                 }
-                return SkiaSharp.SKColorFilter.CreateTable(
+                return SkiaColorFilter.CreateTable(
                     tableColorFilter.TableA, tableColorFilter.TableR, tableColorFilter.TableG, tableColorFilter.TableB);
             default:
                 return null;
         }
     }
 
-    private static SkiaSharp.SKPathEffect ToSKPathEffect(SKPathEffect pathEffect)
+    private static SkiaPathEffect ToSKPathEffect(SKPathEffect pathEffect)
     {
         if (pathEffect is not DashPathEffect dashPathEffect) { return null; }
 
@@ -923,11 +920,11 @@ internal sealed class SkiaSvgModel
             sum += interval;
         }
         if (sum <= 0) { return null; }
-        return SkiaSharp.SKPathEffect.CreateDash(intervals, dashPathEffect.Phase);
+        return SkiaPathEffect.CreateDash(intervals, dashPathEffect.Phase);
     }
 
     //A whole filter graph, with its reports held back until a render (see FlushDeferredReports)
-    private SkiaSharp.SKImageFilter ToSKFilterGraph(SKImageFilter filter)
+    private SkiaImageFilter ToSKFilterGraph(SKImageFilter filter)
     {
         if (filter == null) { return null; }
         _filterDepth++;
@@ -945,11 +942,11 @@ internal sealed class SkiaSvgModel
     // Converts a filter graph. A <c>null</c> input - here and in the shim - is the layer's own
     // content (SourceGraphic); a <c>null</c> result applies no filter at all.
     // </summary>
-    private SkiaSharp.SKImageFilter ToSKImageFilter(SKImageFilter filter)
+    private SkiaImageFilter ToSKImageFilter(SKImageFilter filter)
     {
         //A managed primitive a managed filter layer has evaluated: its leaf (owned by the layer;
         //  disposing a SkiaSharp object twice is harmless)
-        if (filter != null && _deviceLeaves != null && _deviceLeaves.TryGetValue(filter, out SkiaSharp.SKImageFilter leaf))
+        if (filter != null && _deviceLeaves != null && _deviceLeaves.TryGetValue(filter, out SkiaImageFilter leaf))
         {
             return leaf;
         }
@@ -963,61 +960,61 @@ internal sealed class SkiaSvgModel
             {
                 //One radius for both axes - the mean of the two sigmas - as the managed evaluator blurs
                 float sigma = (MathF.Abs(blur.SigmaX) + MathF.Abs(blur.SigmaY)) / 2f;
-                SkiaSharp.SKImageFilter input = ToSKImageFilter(blur.Input);
+                SkiaImageFilter input = ToSKImageFilter(blur.Input);
                 return blur.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateBlur(sigma, sigma, input, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateBlur(sigma, sigma, input);
+                    ? SkiaImageFilter.CreateBlur(sigma, sigma, input, ToSKRect(clip))
+                    : SkiaImageFilter.CreateBlur(sigma, sigma, input);
             }
 
             case OffsetImageFilter offset:
             {
-                SkiaSharp.SKImageFilter input = ToSKImageFilter(offset.Input);
+                SkiaImageFilter input = ToSKImageFilter(offset.Input);
                 return offset.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateOffset(offset.Dx, offset.Dy, input, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateOffset(offset.Dx, offset.Dy, input);
+                    ? SkiaImageFilter.CreateOffset(offset.Dx, offset.Dy, input, ToSKRect(clip))
+                    : SkiaImageFilter.CreateOffset(offset.Dx, offset.Dy, input);
             }
 
             case ColorFilterImageFilter colorFilter:
             {
-                SkiaSharp.SKImageFilter input = ToSKImageFilter(colorFilter.Input);
-                SkiaSharp.SKColorFilter converted = ToSKColorFilter(colorFilter.ColorFilter);
+                SkiaImageFilter input = ToSKImageFilter(colorFilter.Input);
+                SkiaColorFilter converted = ToSKColorFilter(colorFilter.ColorFilter);
                 if (converted == null) { return Cropped(input, colorFilter.Clip); }
                 return colorFilter.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateColorFilter(converted, input, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateColorFilter(converted, input);
+                    ? SkiaImageFilter.CreateColorFilter(converted, input, ToSKRect(clip))
+                    : SkiaImageFilter.CreateColorFilter(converted, input);
             }
 
             case MergeImageFilter merge:
             {
                 if (merge.Filters == null || merge.Filters.Length == 0)
                 {
-                    return Cropped(Flood(SkiaSharp.SKColor.Empty), merge.Clip);
+                    return Cropped(Flood(SkiaColor.Empty), merge.Clip);
                 }
-                var members = new SkiaSharp.SKImageFilter[merge.Filters.Length];
+                var members = new SkiaImageFilter[merge.Filters.Length];
                 for (int i = 0; i < members.Length; i++) { members[i] = ToSKImageFilter(merge.Filters[i]); }
                 return merge.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateMerge(members, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateMerge(members);
+                    ? SkiaImageFilter.CreateMerge(members, ToSKRect(clip))
+                    : SkiaImageFilter.CreateMerge(members);
             }
 
             case BlendModeImageFilter blend:
             {
-                SkiaSharp.SKImageFilter background = ToSKImageFilter(blend.Background);
-                SkiaSharp.SKImageFilter foreground = ToSKImageFilter(blend.Foreground);
+                SkiaImageFilter background = ToSKImageFilter(blend.Background);
+                SkiaImageFilter foreground = ToSKImageFilter(blend.Foreground);
                 return blend.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateBlendMode(ToSKBlendMode(blend.Mode), background, foreground, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateBlendMode(ToSKBlendMode(blend.Mode), background, foreground);
+                    ? SkiaImageFilter.CreateBlendMode(ToSKBlendMode(blend.Mode), background, foreground, ToSKRect(clip))
+                    : SkiaImageFilter.CreateBlendMode(ToSKBlendMode(blend.Mode), background, foreground);
             }
 
             case ArithmeticImageFilter arithmetic:
             {
                 //feComposite operator="arithmetic" on premultiplied values, foreground i and background j
-                SkiaSharp.SKImageFilter background = ToSKImageFilter(arithmetic.Background);
-                SkiaSharp.SKImageFilter foreground = ToSKImageFilter(arithmetic.Foreground);
+                SkiaImageFilter background = ToSKImageFilter(arithmetic.Background);
+                SkiaImageFilter foreground = ToSKImageFilter(arithmetic.Foreground);
                 return arithmetic.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreateArithmetic(arithmetic.K1, arithmetic.K2, arithmetic.K3, arithmetic.K4,
+                    ? SkiaImageFilter.CreateArithmetic(arithmetic.K1, arithmetic.K2, arithmetic.K3, arithmetic.K4,
                         true, background, foreground, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreateArithmetic(arithmetic.K1, arithmetic.K2, arithmetic.K3, arithmetic.K4,
+                    : SkiaImageFilter.CreateArithmetic(arithmetic.K1, arithmetic.K2, arithmetic.K3, arithmetic.K4,
                         true, background, foreground);
             }
 
@@ -1025,7 +1022,7 @@ internal sealed class SkiaSvgModel
             //  makes - such layers are drawables): reported, and they contribute their input / nothing
             case PaintImageFilter noise when SvgFilterPrimitiveRunner.IsManaged(noise):
                 ReportPrimitive("feTurbulence");
-                return Cropped(Flood(SkiaSharp.SKColor.Empty), noise.Clip);
+                return Cropped(Flood(SkiaColor.Empty), noise.Clip);
 
             case PaintImageFilter paintFilter:
             {
@@ -1034,11 +1031,11 @@ internal sealed class SkiaSvgModel
                 //  reports the degradation
                 if (paintFilter.Paint?.Shader is { } paintShader)
                 {
-                    using SkiaSharp.SKShader unused = ToSKShader(paintShader);
+                    using SkiaShader unused = ToSKShader(paintShader);
                 }
-                SkiaSharp.SKColor color = paintFilter.Paint?.Color is { } shimColor
+                SkiaColor color = paintFilter.Paint?.Color is { } shimColor
                     ? ToSKColor(shimColor)
-                    : SkiaSharp.SKColor.Empty;
+                    : SkiaColor.Empty;
                 return Cropped(Flood(color), paintFilter.Clip);
             }
 
@@ -1050,26 +1047,26 @@ internal sealed class SkiaSvgModel
                     return Cropped(Flood(ToSKColor(colorShader.Color)), shaderFilter.Clip);
                 }
                 ReportUnsupportedShader(shaderFilter.Shader);
-                return Flood(SkiaSharp.SKColor.Empty);
+                return Flood(SkiaColor.Empty);
             }
 
             case PictureImageFilter picture:
             {
                 //feImage referencing vector content
-                SkiaSharp.SKPicture content = picture.Picture != null ? Convert(picture.Picture) : null;
-                if (content == null) { return Cropped(Flood(SkiaSharp.SKColor.Empty), picture.Clip); }
+                SkiaPicture content = picture.Picture != null ? Convert(picture.Picture) : null;
+                if (content == null) { return Cropped(Flood(SkiaColor.Empty), picture.Clip); }
                 return picture.Clip is { } clip
-                    ? SkiaSharp.SKImageFilter.CreatePicture(content, ToSKRect(clip))
-                    : SkiaSharp.SKImageFilter.CreatePicture(content);
+                    ? SkiaImageFilter.CreatePicture(content, ToSKRect(clip))
+                    : SkiaImageFilter.CreatePicture(content);
             }
 
             case ImageImageFilter image:
             {
                 //feImage referencing raster content, drawn into its destination rectangle
-                SkiaSharp.SKImage decoded = ToSKImage(image.Image);
-                if (decoded == null) { return Flood(SkiaSharp.SKColor.Empty); }
-                return SkiaSharp.SKImageFilter.CreateImage(decoded, ToSKRect(image.Src), ToSKRect(image.Dst),
-                    new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear));
+                SkiaImage decoded = ToSKImage(image.Image);
+                if (decoded == null) { return Flood(SkiaColor.Empty); }
+                return SkiaImageFilter.CreateImage(decoded, ToSKRect(image.Src), ToSKRect(image.Dst),
+                    new SkiaSamplingOptions(SkiaFilterMode.Linear));
             }
 
             case TileImageFilter tile:
@@ -1101,7 +1098,7 @@ internal sealed class SkiaSvgModel
         }
     }
 
-    private SkiaSharp.SKImageFilter PassThrough(string primitiveName, SKImageFilter input)
+    private SkiaImageFilter PassThrough(string primitiveName, SKImageFilter input)
     {
         ReportPrimitive(primitiveName);
         return ToSKImageFilter(input);
@@ -1113,16 +1110,16 @@ internal sealed class SkiaSvgModel
         if (callback != null) { Report(() => callback(primitiveName)); }
     }
 
-    private static SkiaSharp.SKImageFilter Flood(SkiaSharp.SKColor color)
+    private static SkiaImageFilter Flood(SkiaColor color)
     {
-        using SkiaSharp.SKShader shader = SkiaSharp.SKShader.CreateColor(color);
-        return SkiaSharp.SKImageFilter.CreateShader(shader);
+        using SkiaShader shader = SkiaShader.CreateColor(color);
+        return SkiaImageFilter.CreateShader(shader);
     }
 
     //A filter (or the layer's own content, for null) limited to a crop rectangle when one is given
-    private static SkiaSharp.SKImageFilter Cropped(SkiaSharp.SKImageFilter filter, SKRect? clip)
+    private static SkiaImageFilter Cropped(SkiaImageFilter filter, SKRect? clip)
     {
         if (!clip.HasValue) { return filter; }
-        return SkiaSharp.SKImageFilter.CreateOffset(0f, 0f, filter, ToSKRect(clip.Value));
+        return SkiaImageFilter.CreateOffset(0f, 0f, filter, ToSKRect(clip.Value));
     }
 }

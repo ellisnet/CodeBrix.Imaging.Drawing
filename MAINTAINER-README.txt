@@ -47,10 +47,12 @@ compile one copy of the scene compiler and the facade (see SVG IN BOTH
 PACKAGES below).
 
 THE GRAPHICSCORE FLAVOUR IS THE SKIA FLAVOUR ON ANOTHER SKIA. Its two
-assemblies compile the Skia flavour's sources UNCHANGED (linked, with the
-GRAPHICSCORE compile symbol, which only switches their SkiaSharp using
-directives to CodeBrix.GraphicsCore.Skia - the same SK* types, ported from
-SkiaSharp). So wherever this file compares "both packages", "the two
+assemblies compile the Skia flavour's sources (linked, with the GRAPHICSCORE
+compile symbol, which switches their SkiaSharp using directives to
+CodeBrix.GraphicsCore.Skia - types ported from SkiaSharp under Gfx* names,
+which GraphicsCoreTypeAliases.cs maps the sources' SK* names onto - and gives
+the public members named after an engine type their Gfx names; see THE
+LINKED-SOURCE MECHANISM). So wherever this file compares "both packages", "the two
 packages" or "the Skia flavour" with the NoSkia one, it is comparing the two
 ENGINES: everything said of the Skia flavour holds for the GraphicsCore
 flavour, and the parity suites prove it (see TESTING).
@@ -354,6 +356,8 @@ src/CodeBrix.Imaging.Drawing.Svg/      the Skia flavour's SVG assembly: LINKS
   SvgTypeAliases.cs                    global aliases Drawing* -> SkiaSharp
                                        SK* for the linked sources (the mirror
                                        of NoSkiaTypeAliases.cs)
+  SkiaTypeAliases.cs                   global aliases Skia* -> SkiaSharp SK*
+                                       for the three backend files below
   DrawingSvg.Backend.cs                the SkiaSharp backend's part of the
                                        facade
   Rendering/SkiaSvgModel.cs            records the compiled display list as
@@ -365,11 +369,14 @@ src/CodeBrix.Imaging.Drawing.Svg/      the Skia flavour's SVG assembly: LINKS
 src/CodeBrix.Imaging.Drawing.Package/  packaging-only project (no code) for
                                        the Skia package
 
-src/CodeBrix.Imaging.Drawing.GraphicsCore/   the GraphicsCore flavour: no
-                                       sources of its own - it LINKS every
-                                       source of src/CodeBrix.Imaging.Drawing
-                                       with GRAPHICSCORE defined, and
-                                       references CodeBrix.GraphicsCore
+src/CodeBrix.Imaging.Drawing.GraphicsCore/   the GraphicsCore flavour: it
+                                       LINKS every source of
+                                       src/CodeBrix.Imaging.Drawing with
+                                       GRAPHICSCORE defined, and references
+                                       CodeBrix.GraphicsCore
+  GraphicsCoreTypeAliases.cs           its one own source: the global using
+                                       aliases SK* -> CodeBrix.GraphicsCore's
+                                       Gfx* (see below)
 src/CodeBrix.Imaging.Drawing.GraphicsCore.Svg/   its SVG assembly: no
                                        sources of its own - it links exactly
                                        what src/CodeBrix.Imaging.Drawing.Svg
@@ -447,22 +454,42 @@ anything under src/.
        using SkiaSharp;
        #endif
 
-   A Skia-flavour-only file that must spell SkiaSharp.X fully qualified (the
-   SVG backend, where the vendored shim types carry the same SK names) adds
-   `#if GRAPHICSCORE` / `using SkiaSharp = CodeBrix.GraphicsCore.Skia;` /
-   `#endif` instead, so its text stays as it is; SvgTypeAliases.cs (and the
-   test suite's SvgTestTypeAliases.cs) carry their alias list twice, in an
-   #if GRAPHICSCORE / #else pair - global alias targets cannot go through
-   another alias. A new shared file that names an engine type follows the
-   same pattern, or the GraphicsCore build fails.
+   The shared sources spell the SkiaSharp type names. CodeBrix.GraphicsCore
+   names the same types Gfx... (SKCanvas is GfxCanvas), so each GraphicsCore
+   project that compiles shared sources has a GraphicsCoreTypeAliases.cs with
+   the global using aliases of the names they use (item 3). When a shared
+   file starts to use another SkiaSharp type, add it there, or the
+   GraphicsCore build fails.
 
-3. NoSkiaTypeAliases.cs is the ONE deliberate exception to the family's
-   "no global usings" convention. It carries a global using alias per
-   SkiaSharp type name (SKCanvas -> DrawingCanvas, SKColor -> DrawingColor,
-   and so on), which is what lets the shared sources keep spelling the SK
-   names and stay byte-identical between the two packages. The consumer-facing
-   rename map in AGENT-README-NOSKIA.txt is generated from this file - when
-   you add an alias here, update that map.
+   The SVG backend (DrawingSvg.Backend.cs, SkiaSvgModel.cs,
+   SkiaManagedFilterLayer.cs) uses the real Skia types beside the vendored
+   shim types, which carry the same SK names. It spells the real ones
+   SkiaCanvas, SkiaPicture, ...: global aliases in SkiaTypeAliases.cs.
+   SkiaTypeAliases.cs, SvgTypeAliases.cs and the test suite's
+   SvgTestTypeAliases.cs carry their alias list twice, in an
+   #if GRAPHICSCORE / #else pair - global alias targets cannot go through
+   another alias.
+
+   PUBLIC MEMBERS NAMED AFTER AN ENGINE TYPE carry the engine's own name in
+   each package: ToSKColor / GetColorAsSkia / FromSkiaPath in the Skia
+   package, ToDrawingColor / GetColorAsDrawing / FromDrawingPath in the
+   NoSkia one, ToGfxColor / GetColorAsGfx / FromGfxPath in the GraphicsCore
+   one. Each is declared in an #if NOSKIA / #elif GRAPHICSCORE / #else group.
+   Where linked code calls such a member by its Skia name, the GRAPHICSCORE
+   branch also has an INTERNAL member of that name that calls the public one.
+   GraphicsCoreFlavourParityTests holds the table of these names and fails
+   when anything else in the two public surfaces differs; the consumer guides
+   list them too.
+
+3. The files named ...TypeAliases.cs are the ONE deliberate exception to the
+   family's "no global usings" convention. NoSkiaTypeAliases.cs carries a
+   global using alias per SkiaSharp type name (SKCanvas -> DrawingCanvas,
+   SKColor -> DrawingColor, and so on), which is what lets the shared sources
+   keep spelling the SK names and stay byte-identical between the packages;
+   GraphicsCoreTypeAliases.cs does the same for CodeBrix.GraphicsCore
+   (SKCanvas -> GfxCanvas). The consumer-facing rename map in
+   AGENT-README-NOSKIA.txt is generated from NoSkiaTypeAliases.cs - when you
+   add an alias there, update that map.
 
 4. The SVG renderer is a SEPARATE assembly on purpose: the vendored shim
    types are literally named SKPaint/SKCanvas/..., and they would collide
@@ -495,9 +522,9 @@ BUILDING
 
 - Everything targets net10.0 and nothing else. netstandard targets are not
   used anywhere in this repository.
-- global.json at the root pins the SDK: version 10.0.404 with rollForward
+- global.json at the root pins the SDK: version 10.0.405 with rollForward
   latestFeature and allowPrerelease false, so the newest installed 10.0 SDK
-  at or above 10.0.404 builds the repository (never a later major or minor
+  at or above 10.0.405 builds the repository (never a later major or minor
   release, never a preview). It also selects the Microsoft.Testing.Platform
   test runner.
 - GeneratePackageOnBuild is TRUE on the packable projects (the three
@@ -607,8 +634,8 @@ Five test projects, plus a folder of linked helper sources:
       GraphicsCoreFlavourParityTests.cs (with GraphicsCoreSessionAdapter and
       GraphicsCoreFrameAdapter, the adapters of the graphicscore alias)
       compares the GraphicsCore flavour with the Skia flavour: the same
-      exported API (core and SVG assemblies, SK types folded), and session
-      scenarios, frames, masks, overlays, every SVG sample (plus the filter
+      exported API (core and SVG assemblies; the engine types and the members
+      of its GraphicsCoreNames table folded), and session scenarios, frames, masks, overlays, every SVG sample (plus the filter
       and addition samples) and every Lottie document drawn within the
       image tolerance AND byte for byte - the two builds of Skia m159
       rasterise alike on Linux x64. If a future CodeBrix.GraphicsCore build
@@ -622,7 +649,9 @@ Five test projects, plus a folder of linked helper sources:
       suite's), with GRAPHICSCORE defined (the same #elif GRAPHICSCORE
       usings as the library sources), and references the
       CodeBrix.GraphicsCore platform packages (all seven) for the natives. Its
-      OWN files are under Graphite/: a session rendered straight onto a
+      OWN files are GraphicsCoreTypeAliases.cs (the SK names the linked
+      sources use), Extensions/GfxNamedMembersTests.cs (the public members
+      with Gfx names) and Graphite/: a session rendered straight onto a
       Graphite surface on a WebGPU (Dawn) device - as on a raster canvas, its
       live caches kept across GPU frames, SVG and Lottie elements included.
       They need a WebGPU adapter (Vulkan on Linux, Direct3D 12 on Windows,
@@ -969,7 +998,10 @@ CodeBrix.Imaging.ApacheLicenseForever, CodeBrix.PolygonTools.MitLicenseForever
 and CodeBrix.SvgParse.MsplLicenseForever - the Skia package's list with
 CodeBrix.GraphicsCore in SkiaSharp's place, and NO platform package (the
 application adds CodeBrix.GraphicsCore's platform package for each platform
-it runs on, as for any CodeBrix.GraphicsCore application). Keep the shared
+it runs on, as for any CodeBrix.GraphicsCore application). The platform
+packages also carry the code that calls the natives and bring CodeBrix.Sdl3;
+only test projects and samples reference them, never a library project, and
+all CodeBrix.GraphicsCore packages must be of one version. Keep the shared
 dependencies at the versions the other two packages declare.
 
 So each package contains exactly one file named AGENT-README.txt, and it is
@@ -1151,7 +1183,7 @@ CodeBrix family conventions, all of which apply here:
   reference types (string?, MyClass?), no null-forgiveness operator (!).
   Value-type nullables (int?, SKPointI?, Color?) are fine.
 - No global usings and no ImplicitUsings - with the single documented
-  exception of NoSkiaTypeAliases.cs. All using directives sit at the top of
+  exception of the ...TypeAliases.cs files. All using directives sit at the top of
   each file, System.* first.
 - File-scoped namespaces only (namespace X; - never braced blocks).
 - XML documentation comments are REQUIRED on every public type and member.
@@ -1812,7 +1844,7 @@ document space (so the content lands at E applied after P), and an opacity
 save-layer, before the node's own Save; (2) skipping hidden parts; (3)
 replacing the node's LocalModel by a copy whose stroked DrawPath commands
 carry trimmed geometry (shim path -> backend path through ShimPathConverter
--> PathGeometry.FromDrawingPath / FromSkiaPath -> Trim -> shim path, so both
+-> PathGeometry.FromDrawingPath / FromSkiaPath -> Trim -> shim path, so all
 packages trim exactly the same points). Mask nodes are walked the same way.
 The walk is shared source; what happens to its result is the backend's
 (DrawingSvg.TryRecordWithOverrides in each DrawingSvg.Backend.cs): the
@@ -2250,9 +2282,9 @@ obsolete - build a path with SKPathBuilder and then detach it - and the
 DrawBitmap overloads require an SKSamplingOptions argument. The managed
 engine mirrors both shapes (DrawingPathBuilder, DrawingSamplingOptions).
 CodeBrix.GraphicsCore.Skia has every SkiaSharp member these sources use (the
-same names, overloads and obsolete markers), so the GraphicsCore compile
-needs nothing more than the using switch; keep new code to members both
-have - the GraphicsCore build (in the root solution) is the check.
+same member names, overloads and obsolete markers, on types named Gfx...), so
+the GraphicsCore compile needs nothing more than the using switch and the
+type aliases; keep new code to members both have - the GraphicsCore build (in the root solution) is the check.
 
 NOTES
 =====

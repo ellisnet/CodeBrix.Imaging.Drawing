@@ -15,6 +15,11 @@ using CodeBrix.Imaging.Drawing.TestSupport;
 using CodeBrix.Imaging.Formats.Png;
 using CodeBrix.Imaging.PixelFormats;
 using SilverAssertions;
+#if GRAPHICSCORE
+using CodeBrix.GraphicsCore.Skia;
+#else
+using SkiaSharp;
+#endif
 using Xunit;
 using NCanvas = noskia::CodeBrix.Imaging.Drawing.NoSkia;
 using NE = noskia::CodeBrix.Imaging.Drawing.Effects;
@@ -37,9 +42,6 @@ using SSession = skia::CodeBrix.Imaging.Drawing.DrawingSession;
 using SSessionOptions = skia::CodeBrix.Imaging.Drawing.DrawingSessionOptions;
 using SStr = skia::CodeBrix.Imaging.Drawing.Strokes;
 using SW = skia::CodeBrix.Imaging.Drawing.Water;
-#if GRAPHICSCORE
-using SkiaSharp = CodeBrix.GraphicsCore.Skia;
-#endif
 
 namespace CodeBrix.Imaging.Drawing.ParityTests;
 
@@ -316,9 +318,9 @@ public class MorphFinishWaterParityTests
     //Live renders over an opaque background, so premultiplied and straight bytes agree; encoded as PNG
     private static byte[] SkiaLive(SSession session, skia::CodeBrix.Imaging.Drawing.SessionRenderOptions options)
     {
-        var info = new SkiaSharp.SKImageInfo(160, 120, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul);
-        using var bitmap = new SkiaSharp.SKBitmap(info);
-        using (var canvas = new SkiaSharp.SKCanvas(bitmap)) { session.Render(canvas, info, options); }
+        var info = new SKImageInfo(160, 120, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap(info);
+        using (var canvas = new SKCanvas(bitmap)) { session.Render(canvas, info, options); }
         return RawToPng(bitmap.Bytes);
     }
 

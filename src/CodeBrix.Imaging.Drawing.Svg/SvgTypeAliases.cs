@@ -15,22 +15,22 @@
 //Keep the two lists equal.
 
 #if GRAPHICSCORE
-global using DrawingAlphaType = CodeBrix.GraphicsCore.Skia.SKAlphaType;
-global using DrawingBitmap = CodeBrix.GraphicsCore.Skia.SKBitmap;
-global using DrawingCanvas = CodeBrix.GraphicsCore.Skia.SKCanvas;
-global using DrawingClipOperation = CodeBrix.GraphicsCore.Skia.SKClipOperation;
-global using DrawingColor = CodeBrix.GraphicsCore.Skia.SKColor;
-global using DrawingColorType = CodeBrix.GraphicsCore.Skia.SKColorType;
-global using DrawingData = CodeBrix.GraphicsCore.Skia.SKData;
-global using DrawingEncodedImageFormat = CodeBrix.GraphicsCore.Skia.SKEncodedImageFormat;
-global using DrawingImage = CodeBrix.GraphicsCore.Skia.SKImage;
-global using DrawingImageInfo = CodeBrix.GraphicsCore.Skia.SKImageInfo;
-global using DrawingPath = CodeBrix.GraphicsCore.Skia.SKPath;
-global using DrawingPathBuilder = CodeBrix.GraphicsCore.Skia.SKPathBuilder;
-global using DrawingPathFillType = CodeBrix.GraphicsCore.Skia.SKPathFillType;
-global using DrawingPicture = CodeBrix.GraphicsCore.Skia.SKPicture;
-global using DrawingPoint = CodeBrix.GraphicsCore.Skia.SKPoint;
-global using DrawingRect = CodeBrix.GraphicsCore.Skia.SKRect;
+global using DrawingAlphaType = CodeBrix.GraphicsCore.Skia.GfxAlphaType;
+global using DrawingBitmap = CodeBrix.GraphicsCore.Skia.GfxBitmap;
+global using DrawingCanvas = CodeBrix.GraphicsCore.Skia.GfxCanvas;
+global using DrawingClipOperation = CodeBrix.GraphicsCore.Skia.GfxClipOperation;
+global using DrawingColor = CodeBrix.GraphicsCore.Skia.GfxColor;
+global using DrawingColorType = CodeBrix.GraphicsCore.Skia.GfxColorType;
+global using DrawingData = CodeBrix.GraphicsCore.Skia.GfxData;
+global using DrawingEncodedImageFormat = CodeBrix.GraphicsCore.Skia.GfxEncodedImageFormat;
+global using DrawingImage = CodeBrix.GraphicsCore.Skia.GfxImage;
+global using DrawingImageInfo = CodeBrix.GraphicsCore.Skia.GfxImageInfo;
+global using DrawingPath = CodeBrix.GraphicsCore.Skia.GfxPath;
+global using DrawingPathBuilder = CodeBrix.GraphicsCore.Skia.GfxPathBuilder;
+global using DrawingPathFillType = CodeBrix.GraphicsCore.Skia.GfxPathFillType;
+global using DrawingPicture = CodeBrix.GraphicsCore.Skia.GfxPicture;
+global using DrawingPoint = CodeBrix.GraphicsCore.Skia.GfxPoint;
+global using DrawingRect = CodeBrix.GraphicsCore.Skia.GfxRect;
 #else
 global using DrawingAlphaType = SkiaSharp.SKAlphaType;
 global using DrawingBitmap = SkiaSharp.SKBitmap;

@@ -18,7 +18,7 @@ namespace AnimationDemoApp.Gpu;
 /// from its native handles (X11 or Wayland on Linux, Win32 on Windows, the layer of a Metal view on macOS), and every
 /// frame drawn by Skia's Graphite renderer straight onto the swapchain texture on the GPU (<see cref="GpuFrame" />):
 /// scenes that are one drawing session are rendered onto the window's canvas by
-/// <see cref="DrawingSession.Render(SKCanvas, SKImageInfo, bool)" />, at the window's own resolution; the debug overlay
+/// <see cref="DrawingSession.Render(GfxCanvas, GfxImageInfo, bool)" />, at the window's own resolution; the debug overlay
 /// is a session rendered on top the same way. No CPU frame buffer is uploaded for those scenes (the session's cached layer
 /// bitmaps go up as textures inside Graphite). Keys as in the main application's live view: Space pause/play,
 /// Left/Right seek 1 s (Shift: scene), Home restart, D debug overlay, Esc quit.
@@ -100,12 +100,12 @@ internal static unsafe class GpuLiveWindow
         Console.WriteLine("GPU stills: " + gpu.AdapterName + "; drawing with Skia Graphite on Dawn.");
         using DemoFramePainter painter = new DemoFramePainter("graphicscore", scenes);
         GpuFrame drawer = new GpuFrame(painter);
-        var info = new SKImageInfo(DemoFrame.Width, DemoFrame.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var info = new GfxImageInfo(DemoFrame.Width, DemoFrame.Height, GfxColorType.Rgba8888, GfxAlphaType.Premul);
         byte[] straight = new byte[DemoFrame.Bytes];
         foreach (string item in times.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             double at = double.Parse(item, CultureInfo.InvariantCulture);
-            using SKSurface surface = SKSurface.Create(gpu.Recorder, info) ?? throw new InvalidOperationException("Graphite could not create an offscreen surface.");
+            using GfxSurface surface = GfxSurface.Create(gpu.Recorder, info) ?? throw new InvalidOperationException("Graphite could not create an offscreen surface.");
             bool direct = drawer.Draw(surface.Canvas, info, at);
             byte[] premultiplied = gpu.ReadPixels(surface, info);
             Unpremultiply(premultiplied, straight);
@@ -188,7 +188,7 @@ internal static unsafe class GpuLiveWindow
             last = elapsed;
             double time = playback.Time;
 
-            SKSurface surface = swapchain.BeginFrame();
+            GfxSurface surface = swapchain.BeginFrame();
             gpu.Poll();
             if (surface == null)
             {
@@ -196,7 +196,7 @@ internal static unsafe class GpuLiveWindow
                 continue;
             }
 
-            var info = new SKImageInfo(swapchain.Width, swapchain.Height, swapchain.ColorType, SKAlphaType.Premul);
+            var info = new GfxImageInfo(swapchain.Width, swapchain.Height, swapchain.ColorType, GfxAlphaType.Premul);
             bool sessionDrawn = drawer.Draw(surface.Canvas, info, time);
             overlaySession.Time = time;
             overlaySession.Render(surface.Canvas, info, clearCanvas: false);

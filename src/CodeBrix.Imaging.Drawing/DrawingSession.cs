@@ -74,6 +74,13 @@ public sealed class DrawingSession : IDisposable
     /// <summary>Gets <see cref="CalibrationSize"/> as a <see cref="DrawingSizeI"/>.</summary>
     /// <returns>The calibration size as a backend size.</returns>
     public DrawingSizeI GetCalibrationSizeAsDrawing() => _renderer.CalibrationSizeValue;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="CalibrationSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The calibration size as a CodeBrix.GraphicsCore size.</returns>
+    public GfxSizeI GetCalibrationSizeAsGfx() => _renderer.CalibrationSizeValue;
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKSizeI GetCalibrationSizeAsSkia() => GetCalibrationSizeAsGfx();
 #else
     /// <summary>Gets <see cref="CalibrationSize"/> as a SkiaSharp <see cref="SKSizeI"/>.</summary>
     /// <returns>The calibration size as a SkiaSharp size.</returns>
@@ -271,6 +278,13 @@ public sealed class DrawingSession : IDisposable
     /// <summary>Gets <see cref="BackgroundFillColor"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The background fill color as a backend color.</returns>
     public DrawingColor GetBackgroundFillColorAsDrawing() => _renderer.BackgroundFillColorValue;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="BackgroundFillColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The background fill color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetBackgroundFillColorAsGfx() => _renderer.BackgroundFillColorValue;
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKColor GetBackgroundFillColorAsSkia() => GetBackgroundFillColorAsGfx();
 #else
     /// <summary>Gets <see cref="BackgroundFillColor"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The background fill color as a SkiaSharp color.</returns>
@@ -294,6 +308,13 @@ public sealed class DrawingSession : IDisposable
     /// <summary>Gets <see cref="SurfaceClearColor"/> as a <see cref="DrawingColor"/>.</summary>
     /// <returns>The surface clear color as a backend color.</returns>
     public DrawingColor GetSurfaceClearColorAsDrawing() => _renderer.SurfaceClearColorValue;
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="SurfaceClearColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The surface clear color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetSurfaceClearColorAsGfx() => _renderer.SurfaceClearColorValue;
+
+    //The Skia flavour's name for it, which the linked sources use
+    internal SKColor GetSurfaceClearColorAsSkia() => GetSurfaceClearColorAsGfx();
 #else
     /// <summary>Gets <see cref="SurfaceClearColor"/> as a SkiaSharp <see cref="SKColor"/>.</summary>
     /// <returns>The surface clear color as a SkiaSharp color.</returns>
@@ -1799,6 +1820,10 @@ public sealed class DrawingSession : IDisposable
     /// <summary>Gets <see cref="DefaultExportSize"/> as a <see cref="DrawingSizeI"/>.</summary>
     /// <returns>The default export size as a backend size.</returns>
     public DrawingSizeI GetDefaultExportSizeAsDrawing() => GraphicsInterop.ToGraphics(DefaultExportSize);
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="DefaultExportSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The default export size as a CodeBrix.GraphicsCore size.</returns>
+    public GfxSizeI GetDefaultExportSizeAsGfx() => GraphicsInterop.ToGraphics(DefaultExportSize);
 #else
     /// <summary>Gets <see cref="DefaultExportSize"/> as a SkiaSharp <see cref="SKSizeI"/>.</summary>
     /// <returns>The default export size as a SkiaSharp size.</returns>

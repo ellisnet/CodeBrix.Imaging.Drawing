@@ -18,6 +18,14 @@ namespace CodeBrix.Imaging.Drawing;
 /// types; callers holding backend values can use the fluent <c>Set…</c> helpers instead
 /// (and read the backend equivalents via the <c>Get…AsDrawing</c> methods).
 /// </summary>
+#elif GRAPHICSCORE
+/// <summary>
+/// Initial settings for a <see cref="DrawingSession"/>. Every property has a sensible
+/// default, so an options instance is only needed to override specific values. Colors and
+/// sizes are expressed with the CodeBrix.Imaging <see cref="Color"/> and <see cref="Size"/>
+/// types; callers holding CodeBrix.GraphicsCore values can use the fluent <c>Set…</c> helpers instead
+/// (and read the CodeBrix.GraphicsCore equivalents via the <c>Get…AsGfx</c> methods).
+/// </summary>
 #else
 /// <summary>
 /// Initial settings for a <see cref="DrawingSession"/>. Every property has a sensible
@@ -135,6 +143,22 @@ public sealed class DrawingSessionOptions
     /// <summary>Gets <see cref="DefaultCalibrationSize"/> as a <see cref="DrawingSizeI"/>.</summary>
     /// <returns>The default calibration size as a backend size.</returns>
     public static DrawingSizeI GetDefaultCalibrationSizeAsDrawing() => GraphicsInterop.ToGraphics(DefaultCalibrationSize);
+#elif GRAPHICSCORE
+    /// <summary>Gets <see cref="CalibrationSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The calibration size as a CodeBrix.GraphicsCore size.</returns>
+    public GfxSizeI GetCalibrationSizeAsGfx() => GraphicsInterop.ToGraphics(CalibrationSize);
+
+    /// <summary>Gets <see cref="BackgroundFillColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The background fill color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetBackgroundFillColorAsGfx() => GraphicsInterop.ToGraphics(BackgroundFillColor);
+
+    /// <summary>Gets <see cref="SurfaceClearColor"/> as a CodeBrix.GraphicsCore <see cref="GfxColor"/>.</summary>
+    /// <returns>The surface clear color as a CodeBrix.GraphicsCore color.</returns>
+    public GfxColor GetSurfaceClearColorAsGfx() => GraphicsInterop.ToGraphics(SurfaceClearColor);
+
+    /// <summary>Gets <see cref="DefaultCalibrationSize"/> as a CodeBrix.GraphicsCore <see cref="GfxSizeI"/>.</summary>
+    /// <returns>The default calibration size as a CodeBrix.GraphicsCore size.</returns>
+    public static GfxSizeI GetDefaultCalibrationSizeAsGfx() => GraphicsInterop.ToGraphics(DefaultCalibrationSize);
 #else
     /// <summary>Gets <see cref="CalibrationSize"/> as a SkiaSharp <see cref="SKSizeI"/>.</summary>
     /// <returns>The calibration size as a SkiaSharp size.</returns>
