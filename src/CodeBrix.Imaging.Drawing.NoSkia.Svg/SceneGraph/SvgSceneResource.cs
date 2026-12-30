@@ -104,7 +104,7 @@ internal sealed class SvgSceneResource
             return cachedPayload;
         }
 
-        var clipPath = SvgSceneClipCompiler.CompileClipPath(svgClipPath, targetNode.GeometryBounds, sceneDocument.AssetLoader);
+        var clipPath = SvgSceneClipCompiler.CompileClipPath(svgClipPath, targetNode.ReferenceBounds, TransformsService.GetNearestViewport(targetNode.Element, sceneDocument.CompilationViewport), sceneDocument.AssetLoader);
         if (clipPath?.Clips is not { Count: > 0 })
         {
             return null;
@@ -122,7 +122,7 @@ internal sealed class SvgSceneResource
             return null;
         }
 
-        var targetBounds = targetNode.GeometryBounds;
+        var targetBounds = targetNode.ReferenceBounds;
         var cacheKey = CreatePayloadCacheKey(targetNode, targetBounds);
         if (_maskPayloads.TryGetValue(cacheKey, out var cachedPayload))
         {
@@ -147,7 +147,7 @@ internal sealed class SvgSceneResource
             var maskNode = SvgSceneCompiler.CompileMaskNode(
                 svgMask,
                 targetBounds,
-                sceneDocument.CompilationViewport,
+                TransformsService.GetNearestViewport(targetNode.Element, sceneDocument.CompilationViewport), //was previously: sceneDocument.CompilationViewport
                 sceneDocument.AssetLoader,
                 sceneDocument.IgnoreAttributes);
             if (maskNode is null)
@@ -169,7 +169,7 @@ internal sealed class SvgSceneResource
 
     internal SvgSceneFilterPayload ResolveFilterPayload(SvgSceneDocument sceneDocument, SvgSceneNode targetNode)
     {
-        if (Kind != SvgSceneResourceKind.Filter || targetNode.Element is not SvgVisualElement visualElement)
+        if (Kind != SvgSceneResourceKind.Filter || targetNode.Element is not { } visualElement)
         {
             return null;
         }
@@ -186,8 +186,8 @@ internal sealed class SvgSceneResource
         var filterContext = new SvgSceneFilterContext(
             sceneDocument,
             visualElement,
-            targetNode.GeometryBounds,
-            sceneDocument.CompilationViewport,
+            targetNode.ReferenceBounds,
+            TransformsService.GetNearestViewport(targetNode.Element, sceneDocument.CompilationViewport), //was previously: sceneDocument.CompilationViewport
             new SvgSceneFilterSource(sceneDocument, targetNode),
             sceneDocument.AssetLoader,
             references);

@@ -13,16 +13,16 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg.Model.Services; //Was previously: 
 internal static class GradientMeshService
 {
     // <summary>
-    // Convert gradient mesh points to a mesh shader if supported. Currently this
-    // implementation falls back to a linear gradient created between the first
-    // and last mesh points when mesh shaders are not available.
+    // Makes a linear gradient from the first point of the mesh to the last one, in their two colors. It is no mesh:
+    // the points between them are not used, because a list of points does not say which of them make a patch.
     // </summary>
+    // <param name="mesh">The points.</param>
+    // <returns>The shader, or <c>null</c> for less than two points.</returns>
     public static SKShader ToShader(GradientMesh mesh)
     {
         if (mesh.Points.Count < 2)
             return null;
 
-        // TODO: use mesh gradient when available in ShimSkiaSharp
         var first = mesh.Points.First();
         var last = mesh.Points.Last();
         return SKShader.CreateLinearGradient(

@@ -243,4 +243,256 @@ public class DrawingSvgTests
         png.Should().NotBeEmpty();
         Encoding.ASCII.GetString(png, 1, 3).Should().Be("PNG");
     }
+
+    [Theory]
+    //positions on the child elements
+    [InlineData(
+        @"<tspan x=""0"">I</tspan>I<tspan x=""40"">I</tspan>I<tspan x=""80"">I</tspan>",
+        @"<tspan x=""0"">I</tspan><tspan x=""40"">I</tspan><tspan x=""80"">I</tspan>",
+        "",
+        5,
+        3)]
+    //a list of positions on the text element
+    [InlineData(
+        @"<tspan>I</tspan>I<tspan>I</tspan>I<tspan>I</tspan>",
+        @"<tspan>I</tspan><tspan>I</tspan><tspan>I</tspan>",
+        @"x=""0 20""",
+        5,
+        3)]
+    //a length that the letters are spread over
+    [InlineData(
+        @"<tspan dx=""0"">I</tspan>I<tspan>I</tspan>I<tspan>I</tspan>",
+        @"<tspan dx=""0"">I</tspan><tspan>I</tspan><tspan>I</tspan>",
+        @"textLength=""80""",
+        5,
+        3)]
+    public void Text_between_two_child_elements_is_drawn(string body, string bodyWithoutIt, string attributes, int letters, int lettersWithoutIt)
+    {
+        //Arrange
+        const string Text = @"<text y=""50"" font-size=""16"" {0}>{1}</text>";
+
+        //Act
+        using DrawingBitmap bitmap = DrawText(string.Format(Text, attributes, body));
+        using DrawingBitmap bitmapWithoutIt = DrawText(string.Format(Text, attributes, bodyWithoutIt));
+
+        //Assert - every letter has about the same ink, so the letters between the elements add theirs
+        double inkOfOne = CountInk(bitmapWithoutIt) / (double)lettersWithoutIt;
+        inkOfOne.Should().BeGreaterThan(0);
+        (CountInk(bitmap) / inkOfOne).Should().BeGreaterThan(letters - 0.75);
+    }
+
+    [Theory]
+    //the space at the end of a child element stays when text follows it
+    [InlineData(@"<text x=""5"" y=""50""><tspan>   Log   </tspan><tspan>in</tspan></text>")]
+    [InlineData(@"<text x=""5"" y=""50""><tspan>Log </tspan>in</text>")]
+    [InlineData(@"<text x=""5"" y=""50""><tspan>Log</tspan><tspan> </tspan><tspan>in</tspan></text>")]
+    [InlineData(@"<text x=""5"" y=""50""><tspan><tspan>Log </tspan></tspan><tspan>in</tspan></text>")]
+    [InlineData(@"<text><tspan x=""5"" y=""50"">   Log   </tspan><tspan>in</tspan></text>")]
+    //and is one space with the white space that follows it
+    [InlineData(@"<text x=""5"" y=""50""><tspan>Log </tspan> in</text>")]
+    [InlineData(@"<text x=""5"" y=""50""><tspan>Log </tspan><tspan> in</tspan></text>")]
+    [InlineData(@"<text x=""5"" y=""50""><tspan>   Log   </tspan>   <tspan>   in   </tspan>   </text>")]
+    public void White_space_at_the_end_of_a_child_element_is_one_space_before_the_text_that_follows(string text)
+    {
+        //Arrange
+        const string Group = @"<g font-size=""24"">{0}</g>";
+
+        //Act
+        using DrawingBitmap bitmap = DrawText(string.Format(Group, text));
+        using DrawingBitmap oneSpace = DrawText(string.Format(Group, @"<text x=""5"" y=""50"">Log in</text>"));
+        using DrawingBitmap noSpace = DrawText(string.Format(Group, @"<text x=""5"" y=""50"">Login</text>"));
+
+        //Assert - as wide as "Log in", which is wider than "Login" by the space
+        (int left, int right) = InkColumns(bitmap);
+        (int Left, int Right) expected = InkColumns(oneSpace);
+        (expected.Right - InkColumns(noSpace).Right).Should().BeGreaterThanOrEqualTo(4);
+        left.Should().BeInRange(expected.Left - 1, expected.Left + 1);
+        right.Should().BeInRange(expected.Right - 1, expected.Right + 1);
+    }
+
+    [Theory]
+    //an element with a position or a shift of its own: the space before it, or at its start, stays
+    [InlineData(@"<tspan>I </tspan><tspan dy=""5"">I</tspan>", @"<tspan>I </tspan><tspan dy=""5"">I</tspan>")]
+    [InlineData(@"<tspan>I</tspan><tspan dy=""5""> I</tspan>", @"<tspan>I</tspan><tspan dy=""5""> I</tspan>")]
+    [InlineData(@"I<tspan dx=""3""> I </tspan> I", @"I<tspan dx=""3""> I </tspan>I")]
+    [InlineData(@"<tspan>I </tspan><tspan baseline-shift=""super""> I</tspan>", @"<tspan>I </tspan><tspan baseline-shift=""super"">I</tspan>")]
+    [InlineData(@"<tspan>I </tspan><tspan y=""70"">I</tspan>", @"<tspan>I </tspan><tspan y=""70"">I</tspan>")]
+    //the values of x belong to the characters that are left, a space among them
+    [InlineData(@"<tspan>I</tspan><tspan x=""50""> I</tspan>", @"<tspan>I</tspan><tspan x=""50""> I</tspan>")]
+    [InlineData(@"<tspan>I </tspan><tspan x=""50""> I</tspan>", @"<tspan>I </tspan><tspan x=""50"">I</tspan>")]
+    [InlineData(@"<tspan dx=""0 0 9"">I </tspan> <tspan> I</tspan>", @"<tspan dx=""0 0 9"">I </tspan><tspan>I</tspan>")]
+    //elements inside others, a links, elements that are empty or not drawn
+    [InlineData(@"I <a><tspan>I</tspan></a>", @"I <a><tspan>I</tspan></a>")]
+    [InlineData(@"<a>I </a><a> I</a>", @"<a>I </a><a>I</a>")]
+    [InlineData(@"<tspan>I </tspan><tspan/><tspan> I</tspan>", @"<tspan>I </tspan><tspan/><tspan>I</tspan>")]
+    [InlineData(@"<tspan>I </tspan><tspan display=""none"">M</tspan><tspan>I</tspan>", @"<tspan>I </tspan><tspan>I</tspan>")]
+    [InlineData(@"<tspan>I </tspan><tspan systemLanguage=""xx"">M</tspan>I", @"<tspan>I </tspan>I")]
+    //the no-break space is no white space
+    [InlineData(@"I<tspan>&#160;&#160; I</tspan>", @"I<tspan>&#160;&#160; I</tspan>")]
+    [InlineData(@"&#160;I", @"&#160;I")]
+    //white space alone inside an a element, beside its child elements and between comments
+    [InlineData(@"I<a> </a>I", @"I<a> </a>I")]
+    [InlineData(@"I<a> <tspan>I</tspan></a>", @"I<a> <tspan>I</tspan></a>")]
+    [InlineData(@"I<a><tspan>I</tspan> </a>I", @"I<a><tspan>I</tspan> </a>I")]
+    [InlineData(@"I<a><a> </a></a>I", @"I<a><a> </a></a>I")]
+    [InlineData(@"<tspan>I<a> </a>I</tspan>", @"<tspan>I<a> </a>I</tspan>")]
+    [InlineData(@"I<a><!-- a --> <!-- b --></a>I", @"I<a> </a>I")]
+    [InlineData(@"I <a> </a> I", @"I <a></a>I")]
+    //title and desc are not text, wherever they stand
+    [InlineData(@"I<title>M</title>I", @"I<tspan/>I")]
+    [InlineData(@"<tspan>I<desc>M</desc></tspan>I", @"<tspan>I</tspan>I")]
+    [InlineData(@"I<a> <title>M</title> <tspan>I</tspan> </a>I", @"I<a> <tspan>I</tspan> </a>I")]
+    [InlineData(@"<a> <title>M</title> <tspan>I</tspan> </a>", @"<a><tspan>I</tspan></a>")]
+    //nor is what stands in metadata, script, style, an animation element or an element that has no place in a text
+    [InlineData(@"I<metadata>M</metadata>I", @"I<tspan/>I")]
+    [InlineData(@"I<script>M</script>I", @"I<tspan/>I")]
+    [InlineData(@"I<style>M</style>I", @"I<tspan/>I")]
+    [InlineData(@"I<set attributeName=""opacity"" to=""1"">M</set>I", @"I<tspan/>I")]
+    [InlineData(@"I<animate attributeName=""opacity"" from=""1"" to=""1"" dur=""1s"">M</animate>I", @"I<tspan/>I")]
+    [InlineData(@"<a><metadata>M</metadata><tspan>I</tspan></a>", @"<a><tspan>I</tspan></a>")]
+    [InlineData(@"<tspan>I <style>M</style></tspan> <script>M</script> I", @"<tspan>I </tspan>I")]
+    [InlineData(@"I<rect>M</rect>I", @"I<tspan/>I")]
+    [InlineData(@"I<defs>M</defs>I", @"I<tspan/>I")]
+    //altGlyph is text, and the space before it stays
+    [InlineData(@"I <altGlyph>M</altGlyph>", @"I <altGlyph>M</altGlyph>")]
+    [InlineData(@"<tspan>I </tspan><altGlyph>M</altGlyph>", @"<tspan>I </tspan><altGlyph>M</altGlyph>")]
+    [InlineData(@"<a>I </a> <altGlyph> M</altGlyph>", @"<a>I </a><altGlyph>M</altGlyph>")]
+    public void White_space_is_collapsed_over_the_whole_text(string body, string collapsed)
+    {
+        //Arrange - the same text with the white space that is left, and all of it kept
+        const string TextPath = @"<path id=""p"" d=""M5 90H100"" fill=""none""/>";
+        var documents = new[]
+        {
+            @"<text x=""5"" y=""40"" font-size=""16""{1}>{0}</text>",
+            @"<text x=""95"" y=""40"" text-anchor=""end"" font-size=""16""{1}>{0}</text>",
+            @"<text x=""5"" y=""40"" textLength=""60"" font-size=""16""{1}>{0}</text>",
+            @"<text x=""40"" y=""5"" writing-mode=""tb"" font-size=""16""{1}>{0}</text>",
+            @"<text x=""5"" y=""40"" text-decoration=""underline"" font-size=""16""{1}>{0}</text>",
+            TextPath + @"<text font-size=""16""{1}><textPath xlink:href=""#p""{1}>{0}</textPath></text>",
+            TextPath + @"<text x=""5"" y=""40"" font-size=""16""{1}>I<textPath xlink:href=""#p""{1}>{0}</textPath></text>"
+        };
+
+        foreach (string document in documents)
+        {
+            string spaceBefore = document.Contains(">I<", StringComparison.Ordinal) ? " " : "";
+
+            //Act
+            using DrawingBitmap actual = DrawText(string.Format(document, "  " + body + "  ", ""));
+            using DrawingBitmap expected = DrawText(string.Format(document, spaceBefore + collapsed, @" xml:space=""preserve"""));
+
+            //Assert
+            CountDifferentPixels(actual, expected).Should().Be(0, document);
+            if (document == documents[0]) { CountInk(expected).Should().BeGreaterThan(0); }
+        }
+    }
+
+    [Fact]
+    public void Default_and_preserved_white_space_in_one_text_are_as_wide_as_the_text_in_one_piece()
+    {
+        //Arrange + Act
+        using DrawingBitmap whole = DrawText(@"<text x=""0"" y=""40"" font-size=""11"" xml:space=""preserve"">  Text  Text   Text  </text>");
+        using DrawingBitmap parts = DrawText(@"<text x=""0"" y=""40"" font-size=""11"" xml:space=""preserve"">  Text  <tspan xml:space=""default"">  Text  </tspan>  Text  </text>");
+
+        //Assert
+        (int left, int right) = InkColumns(parts);
+        (int Left, int Right) expected = InkColumns(whole);
+        left.Should().BeInRange(expected.Left - 1, expected.Left + 1);
+        right.Should().BeInRange(expected.Right - 1, expected.Right + 1);
+    }
+
+    [Fact]
+    public void Tref_takes_all_character_data_of_the_element_it_names()
+    {
+        //Arrange - the title of the referenced text is character data, a title of the tref itself is not
+        const string Text = @"<defs><text id=""r"">A<title>B</title><tspan>C</tspan></text></defs><text x=""5"" y=""50"" font-size=""24"">{0}</text>";
+
+        //Act
+        using DrawingBitmap reference = DrawText(string.Format(Text, @"<tref xlink:href=""#r""/>"));
+        using DrawingBitmap letters = DrawText(string.Format(Text, "ABC"));
+        using DrawingBitmap withTitle = DrawText(string.Format(Text, @"I<tref xlink:href=""#r""> <title>M</title> </tref>I"));
+        using DrawingBitmap withoutTitle = DrawText(string.Format(Text, @"I<tref xlink:href=""#r""/>I"));
+
+        //Assert
+        CountInk(letters).Should().BeGreaterThan(0);
+        CountDifferentPixels(reference, letters).Should().Be(0);
+        CountDifferentPixels(withTitle, withoutTitle).Should().Be(0);
+    }
+
+    [Fact]
+    public void A_pattern_without_content_paints_nothing()
+    {
+        //Arrange + Act
+        using DrawingBitmap bitmap = DrawText(@"<pattern id=""p"" width=""10"" height=""10"" patternUnits=""userSpaceOnUse""/><rect width=""80"" height=""80"" fill=""url(#p)""/>");
+
+        //Assert
+        CountInk(bitmap).Should().Be(0);
+    }
+
+    [Fact]
+    public void A_mask_applies_to_the_filtered_element_in_a_recording_by_parts_too()
+    {
+        //Arrange - the blur reaches past the edge of the mask, which cuts it off
+        const string Body = @"<filter id=""f""><feGaussianBlur stdDeviation=""6""/></filter>"
+            + @"<mask id=""m"" maskUnits=""userSpaceOnUse"" x=""0"" y=""0"" width=""100"" height=""100""><rect width=""50"" height=""100"" fill=""white""/></mask>"
+            + @"<path d=""M5 95H95"" stroke=""black"" vector-effect=""non-scaling-stroke""/>"
+            + @"<rect x=""20"" y=""20"" width=""60"" height=""60"" opacity=""0.9"" filter=""url(#f)"" mask=""url(#m)""/>";
+
+        //Act - a document that uses an opted-in feature is recorded part by part
+        using DrawingBitmap whole = DrawText(Body);
+        using DrawingBitmap parts = DrawText(Body, DrawingSvgFeatures.NonScalingStrokes);
+
+        //Assert
+        CountInk(whole).Should().BeGreaterThan(0);
+        whole.GetPixel(53, 50).Alpha.Should().Be(0);
+        CountDifferentPixels(parts, whole).Should().Be(0);
+    }
+
+    //Text of the test font on a transparent 100 x 100 document
+    private static DrawingBitmap DrawText(string body, DrawingSvgFeatures features = DrawingSvgFeatures.None)
+    {
+        using var svg = new DrawingSvg { Features = features };
+        svg.Fonts.RegisterFont(SvgTestAssets.TestFontPath);
+        svg.FromSvg(@"<svg xmlns=""http://www.w3.org/2000/svg"" xmlns:xlink=""http://www.w3.org/1999/xlink"" width=""100"" height=""100"" viewBox=""0 0 100 100"" font-family=""Open Sans"">"
+            + body + "</svg>").Should().BeTrue();
+        return Render(new DrawingRect(0, 0, 100, 100), svg.Render);
+    }
+
+    private static int CountInk(DrawingBitmap bitmap)
+    {
+        int count = 0;
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).Alpha > 100) { count++; }
+            }
+        }
+        return count;
+    }
+
+    private static (int Left, int Right) InkColumns(DrawingBitmap bitmap)
+    {
+        (int left, int right) = (bitmap.Width, -1);
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).Alpha > 100) { (left, right) = (Math.Min(left, x), Math.Max(right, x)); }
+            }
+        }
+        return (left, right);
+    }
+
+    private static int CountDifferentPixels(DrawingBitmap first, DrawingBitmap second)
+    {
+        int count = 0;
+        for (int y = 0; y < first.Height; y++)
+        {
+            for (int x = 0; x < first.Width; x++)
+            {
+                if (first.GetPixel(x, y) != second.GetPixel(x, y)) { count++; }
+            }
+        }
+        return count;
+    }
 }

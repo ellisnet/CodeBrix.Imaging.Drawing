@@ -11,31 +11,49 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg; //Was previously: namespace Svg.S
 
 internal static class SvgSceneClipCompiler
 {
-    public static ClipPath CompileClipPath(SvgClipPath svgClipPath, SKRect targetBounds, ISvgAssetLoader assetLoader)
+    // viewport is what percentages in the user space of the clipped element refer to.
+    public static ClipPath CompileClipPath(SvgClipPath svgClipPath, SKRect targetBounds, SKRect viewport, ISvgAssetLoader assetLoader)
     {
         var clipPath = new ClipPath
         {
             Clip = new ClipPath()
         };
 
-        PopulateClipPath(svgClipPath, targetBounds, assetLoader, new HashSet<Uri>(), clipPath, svgClipPathClipRule: null);
+        PopulateClipPath(svgClipPath, targetBounds, viewport, assetLoader, new HashSet<SvgClipPath>(System.Collections.Generic.ReferenceEqualityComparer.Instance), clipPath, svgClipPathClipRule: null);
         return clipPath.Clips is { Count: > 0 } || clipPath.Clip is { Clips.Count: > 0 }
             ? clipPath
             : null;
     }
 
+    // A clip path that is used inside itself, directly or through others, is an invalid reference there
+    // and does not clip; the clip paths up to it apply.
+    //was previously: SvgService.HasRecursiveReference before each reference, which dropped the first
+    // reference of the cycle too
     private static void PopulateClipPath(
         SvgClipPath svgClipPath,
         SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath,
         SvgClipRule? svgClipPathClipRule)
     {
-        PopulateClipPathReference(svgClipPath, targetBounds, assetLoader, uris, clipPath);
+        if (!activeClipPaths.Add(svgClipPath))
+        {
+            return;
+        }
+
+        PopulateClipPathReference(svgClipPath, targetBounds, viewport, assetLoader, activeClipPaths, clipPath);
 
         var clipRule = GetSvgClipRule(svgClipPath) ?? svgClipPathClipRule;
-        PopulateClipChildren(svgClipPath.Children, targetBounds, assetLoader, uris, clipPath, clipRule);
+
+        // In units of the bounding box the whole box is 1, so a percentage is one of 1.
+        //was previously: percentages were taken of the bounding box in both units
+        var contentViewport = svgClipPath.ClipPathUnits == SvgCoordinateUnits.ObjectBoundingBox
+            ? SKRect.Create(0f, 0f, 1f, 1f)
+            : viewport;
+        PopulateClipChildren(svgClipPath.Children, contentViewport, assetLoader, activeClipPaths, clipPath, clipRule);
+        activeClipPaths.Remove(svgClipPath);
 
         var transform = SKMatrix.CreateIdentity();
         if (svgClipPath.ClipPathUnits == SvgCoordinateUnits.ObjectBoundingBox)
@@ -60,8 +78,9 @@ internal static class SvgSceneClipCompiler
     private static void PopulateClipPathReference(
         SvgClipPath svgClipPath,
         SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath)
     {
         if (clipPath.Clip is null)
@@ -69,13 +88,13 @@ internal static class SvgSceneClipCompiler
             clipPath.Clip = new ClipPath();
         }
 
-        var referencedClipPath = svgClipPath.GetUriElementReference<SvgClipPath>("clip-path", uris);
-        if (referencedClipPath?.Children is null)
+        var referencedClipPath = SvgService.GetReference<SvgClipPath>(svgClipPath, svgClipPath.GetUri("clip-path"));
+        if (referencedClipPath?.Children is null || activeClipPaths.Contains(referencedClipPath))
         {
             return;
         }
 
-        PopulateClipPath(referencedClipPath, targetBounds, assetLoader, uris, clipPath.Clip, svgClipPathClipRule: null);
+        PopulateClipPath(referencedClipPath, targetBounds, viewport, assetLoader, activeClipPaths, clipPath.Clip, svgClipPathClipRule: null);
 
         var transform = SKMatrix.CreateIdentity();
         if (referencedClipPath.ClipPathUnits == SvgCoordinateUnits.ObjectBoundingBox)
@@ -90,60 +109,62 @@ internal static class SvgSceneClipCompiler
 
     private static void PopulateClipChildren(
         SvgElementCollection children,
-        SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath,
         SvgClipRule? svgClipPathClipRule)
     {
         foreach (var child in children)
         {
             if (child is not SvgVisualElement visualChild ||
-                !MaskingService.CanDraw(visualChild, DrawAttributes.None))
+                !(visualChild is SvgText
+                    ? MaskingService.IsDisplayRendered(visualChild, DrawAttributes.None) // its parts may be visible
+                    : MaskingService.CanDraw(visualChild, DrawAttributes.None)))
             {
                 continue;
             }
 
-            PopulateVisualClip(visualChild, targetBounds, assetLoader, uris, clipPath, svgClipPathClipRule);
+            PopulateVisualClip(visualChild, viewport, assetLoader, activeClipPaths, clipPath, svgClipPathClipRule);
         }
     }
 
     private static void PopulateVisualClip(
         SvgVisualElement visualElement,
-        SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath,
         SvgClipRule? svgClipPathClipRule)
     {
         switch (visualElement)
         {
             case SvgPath svgPath:
-                AddVisualPathClip(svgPath, svgPath.PathData?.ToPath(ToFillRule(svgPath, svgClipPathClipRule)), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgPath, svgPath.PathData?.ToPath(ToFillRule(svgPath, svgClipPathClipRule)), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgRectangle svgRectangle:
-                AddVisualPathClip(svgRectangle, svgRectangle.ToPath(ToFillRule(svgRectangle, svgClipPathClipRule), targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgRectangle, svgRectangle.ToPath(ToFillRule(svgRectangle, svgClipPathClipRule), viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgCircle svgCircle:
-                AddVisualPathClip(svgCircle, svgCircle.ToPath(ToFillRule(svgCircle, svgClipPathClipRule), targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgCircle, svgCircle.ToPath(ToFillRule(svgCircle, svgClipPathClipRule), viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgEllipse svgEllipse:
-                AddVisualPathClip(svgEllipse, svgEllipse.ToPath(ToFillRule(svgEllipse, svgClipPathClipRule), targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgEllipse, svgEllipse.ToPath(ToFillRule(svgEllipse, svgClipPathClipRule), viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgLine svgLine:
-                AddVisualPathClip(svgLine, svgLine.ToPath(ToFillRule(svgLine, svgClipPathClipRule), targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgLine, svgLine.ToPath(ToFillRule(svgLine, svgClipPathClipRule), viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgPolyline svgPolyline:
-                AddVisualPathClip(svgPolyline, svgPolyline.Points?.ToPath(ToFillRule(svgPolyline, svgClipPathClipRule), false, targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgPolyline, svgPolyline.Points?.ToPath(ToFillRule(svgPolyline, svgClipPathClipRule), false, viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgPolygon svgPolygon:
-                AddVisualPathClip(svgPolygon, svgPolygon.Points?.ToPath(ToFillRule(svgPolygon, svgClipPathClipRule), true, targetBounds), assetLoader, uris, clipPath);
+                AddVisualPathClip(svgPolygon, svgPolygon.Points?.ToPath(ToFillRule(svgPolygon, svgClipPathClipRule), true, viewport), viewport, assetLoader, activeClipPaths, clipPath);
                 break;
             case SvgUse svgUse:
-                PopulateUseClip(svgUse, targetBounds, assetLoader, uris, clipPath, svgClipPathClipRule);
+                PopulateUseClip(svgUse, viewport, assetLoader, activeClipPaths, clipPath, svgClipPathClipRule);
                 break;
             case SvgText svgText:
-                AddTextClip(svgText, targetBounds, assetLoader, uris, clipPath);
+                AddTextClip(svgText, viewport, assetLoader, activeClipPaths, clipPath);
                 break;
         }
     }
@@ -151,8 +172,9 @@ internal static class SvgSceneClipCompiler
     private static void AddVisualPathClip(
         SvgVisualElement visualElement,
         SKPath path,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath)
     {
         if (path is null)
@@ -171,14 +193,14 @@ internal static class SvgSceneClipCompiler
         };
 
         clipPath.Clips?.Add(pathClip);
-        PopulateNestedClipPath(visualElement, path.Bounds, assetLoader, uris, pathClip.Clip!);
+        PopulateNestedClipPath(visualElement, path.Bounds, viewport, assetLoader, activeClipPaths, pathClip.Clip!);
     }
 
     private static void PopulateUseClip(
         SvgUse svgUse,
-        SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath,
         SvgClipRule? svgClipPathClipRule)
     {
@@ -196,23 +218,36 @@ internal static class SvgSceneClipCompiler
         }
 
         var previousClipCount = clipPath.Clips?.Count ?? 0;
-        PopulateVisualClip(referencedVisualElement, targetBounds, assetLoader, uris, clipPath, svgClipPathClipRule);
-        if (clipPath.Clips is { Count: > 0 } clips &&
-            clips.Count > previousClipCount &&
-            clips[clips.Count - 1].Clip is { } lastClip)
+        PopulateVisualClip(referencedVisualElement, viewport, assetLoader, activeClipPaths, clipPath, svgClipPathClipRule);
+        if (clipPath.Clips is { Count: > 0 } clips && clips.Count > previousClipCount)
         {
-            PopulateNestedClipPath(svgUse, targetBounds, assetLoader, uris, lastClip);
+            // The use element moves what it refers to, by its transform and its x and y.
+            //was previously: a use element in a clip path clipped as if it had neither
+            var useTransform = TransformsService.ToMatrix(svgUse.Transforms).PreConcat(SKMatrix.CreateTranslation(
+                svgUse.X.ToDeviceValue(UnitRenderingType.Horizontal, svgUse, viewport),
+                svgUse.Y.ToDeviceValue(UnitRenderingType.Vertical, svgUse, viewport)));
+            var lastPathClip = clips[clips.Count - 1];
+            var bounds = lastPathClip.Path?.Bounds ?? SKRect.Empty;
+            for (var i = previousClipCount; i < clips.Count; i++)
+            {
+                clips[i].Transform = useTransform.PreConcat(clips[i].Transform ?? SKMatrix.CreateIdentity());
+            }
+
+            if (lastPathClip.Clip is { } lastClip)
+            {
+                PopulateNestedClipPath(svgUse, bounds, viewport, assetLoader, activeClipPaths, lastClip); //was previously: with the bounds of the clipped element
+            }
         }
     }
 
     private static void AddTextClip(
         SvgText svgText,
-        SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath)
     {
-        var path = SvgSceneTextCompiler.CreateClipPath(svgText, targetBounds, assetLoader);
+        var path = SvgSceneTextCompiler.CreateClipPath(svgText, viewport, assetLoader);
         if (path is null || path.IsEmpty)
         {
             return;
@@ -229,29 +264,29 @@ internal static class SvgSceneClipCompiler
         };
 
         clipPath.Clips?.Add(pathClip);
-        PopulateNestedClipPath(svgText, path.Bounds, assetLoader, uris, pathClip.Clip!);
+        PopulateNestedClipPath(svgText, path.Bounds, viewport, assetLoader, activeClipPaths, pathClip.Clip!);
     }
 
     private static void PopulateNestedClipPath(
         SvgVisualElement visualElement,
         SKRect targetBounds,
+        SKRect viewport,
         ISvgAssetLoader assetLoader,
-        HashSet<Uri> uris,
+        HashSet<SvgClipPath> activeClipPaths,
         ClipPath clipPath)
     {
-        if (visualElement.ClipPath is null ||
-            SvgService.HasRecursiveReference(visualElement, static e => e.ClipPath, uris))
+        if (visualElement.ClipPath is null)
         {
             return;
         }
 
         var referencedClipPath = SvgService.GetReference<SvgClipPath>(visualElement, visualElement.ClipPath);
-        if (referencedClipPath?.Children is null)
+        if (referencedClipPath?.Children is null || activeClipPaths.Contains(referencedClipPath))
         {
             return;
         }
 
-        PopulateClipPath(referencedClipPath, targetBounds, assetLoader, uris, clipPath, svgClipPathClipRule: null);
+        PopulateClipPath(referencedClipPath, targetBounds, viewport, assetLoader, activeClipPaths, clipPath, svgClipPathClipRule: null);
     }
 
     private static SvgFillRule ToFillRule(SvgVisualElement visualElement, SvgClipRule? svgClipPathClipRule)

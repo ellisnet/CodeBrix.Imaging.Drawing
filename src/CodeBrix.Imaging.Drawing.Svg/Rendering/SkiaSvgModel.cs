@@ -800,6 +800,9 @@ internal sealed class SkiaSvgModel
         //Typeface/text properties, dithering, LCD rendering and filter quality are not paint
         //  properties here, as in the managed backend (filter quality is honoured when images
         //  are drawn)
+        SkiaShader shader = ToSKShader(paint.Shader);
+        //A pattern that gives no shader paints nothing (its plain colour would be black)
+        bool isEmptyPattern = shader == null && paint.Shader is PictureShader;
         return new SkiaPaint
         {
             Style = ToSKPaintStyle(paint.Style),
@@ -808,8 +811,8 @@ internal sealed class SkiaSvgModel
             StrokeCap = ToSKStrokeCap(paint.StrokeCap),
             StrokeJoin = ToSKStrokeJoin(paint.StrokeJoin),
             StrokeMiter = paint.StrokeMiter,
-            Color = paint.Color is { } color ? ToSKColor(color) : SkiaColor.Empty,
-            Shader = ToSKShader(paint.Shader),
+            Color = paint.Color is { } color && !isEmptyPattern ? ToSKColor(color) : SkiaColor.Empty,
+            Shader = shader,
             ColorFilter = ToSKColorFilter(paint.ColorFilter),
             ImageFilter = ToSKFilterGraph(paint.ImageFilter),
             PathEffect = ToSKPathEffect(paint.PathEffect),
@@ -867,7 +870,8 @@ internal sealed class SkiaSvgModel
                 if (tile == null) { return null; }
                 SkiaRect tileRect = ToSKRect(pictureShader.Tile);
                 if (tileRect.Width <= 0 || tileRect.Height <= 0) { return null; }
-                return SkiaShader.CreatePicture(tile,
+                //Null when no shader can be made of it, for example of a tile of infinite size
+                return tile.ToShader(
                     ToSKShaderTileMode(pictureShader.TmX), ToSKShaderTileMode(pictureShader.TmY),
                     ToSKMatrix(pictureShader.LocalMatrix), tileRect);
             }
@@ -1066,7 +1070,7 @@ internal sealed class SkiaSvgModel
                 SkiaImage decoded = ToSKImage(image.Image);
                 if (decoded == null) { return Flood(SkiaColor.Empty); }
                 return SkiaImageFilter.CreateImage(decoded, ToSKRect(image.Src), ToSKRect(image.Dst),
-                    new SkiaSamplingOptions(SkiaFilterMode.Linear));
+                    ToSKSamplingOptions(image.FilterQuality));
             }
 
             case TileImageFilter tile:

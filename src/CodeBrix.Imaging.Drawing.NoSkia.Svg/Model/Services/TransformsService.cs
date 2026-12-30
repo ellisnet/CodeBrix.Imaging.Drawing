@@ -17,14 +17,13 @@ internal static class TransformsService
         var value = svgUnit.Value;
         float? _deviceValue;
         float points;
-        float? ownerFontSize = owner?.FontSize.ToDeviceValue(UnitRenderingType.Other, null, SKRect.Empty);
 
         switch (type)
         {
             case SvgUnitType.Em:
-                if (ownerFontSize.HasValue)
+                if (owner is not null)
                 {
-                    _deviceValue = ownerFontSize.Value * value;
+                    _deviceValue = GetFontSize(owner) * value; //was previously: owner.FontSize.ToDeviceValue(..., null, ...), without the font size a relative one refers to, and 0 without any
                 }
                 else
                 {
@@ -34,9 +33,9 @@ internal static class TransformsService
                 break;
 
             case SvgUnitType.Ex:
-                if (ownerFontSize.HasValue)
+                if (owner is not null)
                 {
-                    _deviceValue = ownerFontSize.Value * value * 0.5f;
+                    _deviceValue = GetFontSize(owner) * value * 0.5f;
                 }
                 else
                 {
@@ -96,14 +95,9 @@ internal static class TransformsService
 
                     default:
                     case UnitRenderingType.Other:
-                        if (owner?.OwnerDocument?.ViewBox is { } && owner.OwnerDocument.ViewBox.Width != 0 && owner.OwnerDocument.ViewBox.Height != 0)
-                        {
-                            _deviceValue = (float)(Math.Sqrt(Math.Pow(owner.OwnerDocument.ViewBox.Width, 2) + Math.Pow(owner.OwnerDocument.ViewBox.Height, 2)) / Math.Sqrt(2) * value / 100.0);
-                        }
-                        else
-                        {
-                            _deviceValue = (float)(Math.Sqrt(Math.Pow(size.Width, 2) + Math.Pow(size.Height, 2)) / Math.Sqrt(2) * value / 100.0);
-                        }
+                        //was previously: the viewBox of the document, or without one skBounds (which is
+                        // the bounding box of the element for stroke widths and dashes)
+                        _deviceValue = CalculateOtherPercentageValue(GetNearestViewport(owner, skBounds)) * value / 100f;
                         break;
                 }
                 break;
@@ -114,6 +108,78 @@ internal static class TransformsService
         }
 
         return _deviceValue.Value;
+    }
+
+    // <summary>The font size where no element says one.</summary>
+    internal const float DefaultFontSize = 12f;
+
+    // The font size of an element in user units. A percentage, em and ex refer to the font size of the
+    // parent of the element that has the attribute (CSS 2, 15.7).
+    //was previously: percentages were taken of the bounds of the text or of the viewport, em and ex of
+    // the attribute itself (3em was 9 times the default)
+    internal static float GetFontSize(SvgElement element)
+    {
+        for (var current = element; current is not null; current = current.Parent)
+        {
+            // Vendoring change: SvgElement.Attributes is internal to CodeBrix.SvgParse, see SvgParseInternalsShim.cs.
+            if (!SvgParseInternals.GetAttributes(current).TryGetValue("font-size", out var value) ||
+                value is not SvgUnit unit ||
+                unit == SvgUnit.None)
+            {
+                continue;
+            }
+
+            return unit.Type switch
+            {
+                SvgUnitType.Percentage => GetFontSize(current.Parent) * unit.Value / 100f,
+                SvgUnitType.Em => GetFontSize(current.Parent) * unit.Value,
+                SvgUnitType.Ex => GetFontSize(current.Parent) * unit.Value * 0.5f,
+                _ => unit.ToDeviceValue(UnitRenderingType.Other, null, SKRect.Empty)
+            };
+        }
+
+        return DefaultFontSize;
+    }
+
+    // The viewport percentages of the element refer to, in its user space: the nearest svg element around
+    // it, by its viewBox or else its size (SVG 1.1, 7.10). The fallback is for a document whose size is
+    // a percentage of a place only the caller knows.
+    internal static SKRect GetNearestViewport(SvgElement element, SKRect fallback)
+    {
+        for (var current = element?.Parent; current is not null; current = current.Parent)
+        {
+            if (current is SvgFragment svgFragment)
+            {
+                return GetContentViewport(svgFragment, fallback);
+            }
+        }
+
+        return fallback;
+    }
+
+    // The viewport an svg element makes for its content.
+    internal static SKRect GetContentViewport(SvgFragment svgFragment, SKRect fallback)
+    {
+        var viewBox = svgFragment.ViewBox;
+        if (viewBox.Width > 0f && viewBox.Height > 0f)
+        {
+            return SKRect.Create(0f, 0f, viewBox.Width, viewBox.Height);
+        }
+
+        var isRelative = svgFragment.Width.Type == SvgUnitType.Percentage || svgFragment.Height.Type == SvgUnitType.Percentage;
+        var outer = isRelative ? GetNearestViewport(svgFragment, fallback) : fallback;
+        var width = svgFragment.Width.ToDeviceValue(UnitRenderingType.Horizontal, svgFragment, outer);
+        var height = svgFragment.Height.ToDeviceValue(UnitRenderingType.Vertical, svgFragment, outer);
+        return width > 0f && height > 0f ? SKRect.Create(0f, 0f, width, height) : fallback;
+    }
+
+    // A length of a paint server: a percentage is one of the given viewport, not of the viewport around
+    // the paint server.
+    internal static float ToPaintServerValue(this SvgUnit svgUnit, UnitRenderingType renderType, SvgElement owner, SKRect viewport)
+    {
+        return svgUnit.Type == SvgUnitType.Percentage
+            ? svgUnit.ToDeviceValue(renderType, null, viewport)
+            : svgUnit.ToDeviceValue(renderType, owner, viewport);
     }
 
     internal static void GetOptionalNumbers(this SvgNumberCollection svgNumberCollection, float defaultValue1, float defaultValue2, out float value1, out float value2)

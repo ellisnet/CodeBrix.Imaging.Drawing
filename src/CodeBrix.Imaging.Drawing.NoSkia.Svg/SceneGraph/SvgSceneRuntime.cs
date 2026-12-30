@@ -44,6 +44,19 @@ internal static class SvgSceneRuntime
         SKRect standaloneDocumentViewport,
         out SvgSceneDocument sceneDocument)
     {
+        // Every call of the application is a load of its own.
+        SvgExternalResources.Begin(sourceFragment as SvgDocument ?? sourceFragment?.OwnerDocument);
+        return TryCompileInLoad(sourceFragment, assetLoader, ignoreAttributes, standaloneDocumentViewport, out sceneDocument);
+    }
+
+    // For SKSvg, which begins the load itself and may compile several times in it.
+    internal static bool TryCompileInLoad(
+        SvgFragment sourceFragment,
+        ISvgAssetLoader assetLoader,
+        DrawAttributes ignoreAttributes,
+        SKRect standaloneDocumentViewport,
+        out SvgSceneDocument sceneDocument)
+    {
         sceneDocument = null;
 
         if (sourceFragment is null)
@@ -54,7 +67,8 @@ internal static class SvgSceneRuntime
         if (sourceFragment is SvgDocument sourceDocument)
         {
             var documentViewport = GetInitialViewport(sourceDocument, standaloneDocumentViewport);
-            if (!SvgSceneCompiler.TryCompile(sourceDocument, documentViewport, assetLoader, ignoreAttributes, out sceneDocument) ||
+            var rootViewport = SvgService.GetRootCompilationViewport(sourceDocument, GetStandaloneViewport(sourceDocument, standaloneDocumentViewport), documentViewport);
+            if (!SvgSceneCompiler.TryCompileInLoad(sourceDocument, documentViewport, rootViewport, assetLoader, ignoreAttributes, out sceneDocument) ||
                 sceneDocument is null)
             {
                 return false;
@@ -72,11 +86,11 @@ internal static class SvgSceneRuntime
                 return true;
             }
 
-            return SvgSceneCompiler.TryCompile(sourceDocument, documentRenderableBounds, assetLoader, ignoreAttributes, out sceneDocument);
+            return SvgSceneCompiler.TryCompileInLoad(sourceDocument, documentRenderableBounds, assetLoader, ignoreAttributes, out sceneDocument);
         }
 
         var viewport = GetInitialViewport(sourceFragment, standaloneDocumentViewport);
-        if (!SvgSceneCompiler.TryCompileFragment(sourceFragment, viewport, viewport, assetLoader, ignoreAttributes, out sceneDocument) ||
+        if (!SvgSceneCompiler.TryCompileFragment(sourceFragment, viewport, SvgService.GetRootCompilationViewport(sourceFragment, SKRect.Empty, viewport), assetLoader, ignoreAttributes, out sceneDocument) ||
             sceneDocument is null)
         {
             return false;
@@ -134,7 +148,9 @@ internal static class SvgSceneRuntime
     private static SKRect GetInitialViewport(SvgFragment fragment, SKRect standaloneDocumentViewport)
     {
         var standaloneViewport = GetStandaloneViewport(fragment, standaloneDocumentViewport);
-        var size = SvgService.GetDimensions(fragment, standaloneViewport);
+        var size = fragment.Parent is null
+            ? SvgService.GetDimensions(fragment, standaloneViewport)
+            : SvgService.GetExactDimensions(fragment, standaloneViewport);
         var bounds = SKRect.Create(size);
         if (!bounds.IsEmpty)
         {
@@ -181,7 +197,9 @@ internal static class SvgSceneRuntime
             return SKRect.Empty;
         }
 
-        return standaloneDocumentViewport;
+        // Percentages are of its size.
+        //was previously: the rectangle itself, whose left and top were added to the size
+        return SKRect.Create(0f, 0f, standaloneDocumentViewport.Width, standaloneDocumentViewport.Height);
     }
 
     private static bool NeedsViewportNormalization(SvgFragment fragment, SKRect viewport)

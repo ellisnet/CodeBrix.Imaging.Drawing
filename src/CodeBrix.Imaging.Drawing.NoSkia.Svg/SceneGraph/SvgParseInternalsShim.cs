@@ -14,8 +14,10 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg;
 //      verbatim local copy lives below (it shadows the inaccessible SvgParse one because
 //      types in the containing namespace take precedence over using-imported types).
 //   2. SvgElement.Attributes (internal property; its type, SvgAttributeCollection, is public) -
-//      read via cached reflection by SvgScenePaintingService.GetAcyclicGradient, which copies
-//      attributes along a cyclic gradient's href chain onto a detached, href-free copy.
+//      read via cached reflection wherever the vendored code asks for an attribute an element itself
+//      has (each such line has a "Vendoring change:" comment).
+//   3. SvgElement.ElementName (internal property) - read the same way by
+//      SvgSceneTextCompiler.IsTextContent: a style element has no class of its own in the parser.
 // The vendored code's other uses of SvgParse internals have public replacements and need no shim:
 // SvgElement.WithTemporaryParent is public, and the internal SvgElement._parent field is set
 // through the public SvgElement.SetDetachedParent (at the "Vendoring change:" call sites).
@@ -24,6 +26,16 @@ internal static class SvgParseInternals
     private static readonly PropertyInfo AttributesProperty =
         typeof(SvgElement).GetProperty("Attributes", BindingFlags.Instance | BindingFlags.NonPublic)
         ?? throw new MissingMemberException(typeof(SvgElement).FullName, "Attributes");
+
+    private static readonly PropertyInfo ElementNameProperty =
+        typeof(SvgElement).GetProperty("ElementName", BindingFlags.Instance | BindingFlags.NonPublic)
+        ?? throw new MissingMemberException(typeof(SvgElement).FullName, "ElementName");
+
+    // Mirrors the internal SvgElement.ElementName property from CodeBrix.SvgParse.
+    internal static string GetElementName(SvgElement element)
+    {
+        return (string)ElementNameProperty.GetValue(element);
+    }
 
     // Mirrors the internal SvgElement.Attributes property from CodeBrix.SvgParse.
     internal static SvgAttributeCollection GetAttributes(SvgElement element)

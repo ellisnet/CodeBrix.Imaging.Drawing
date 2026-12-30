@@ -2,10 +2,8 @@
 // Licensed under the MIT license. See LICENSE file in the project root for details.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
-using System.Net;
 using System.Text;
 using System.Xml;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
@@ -23,7 +21,7 @@ internal static class SvgService
 
     private static readonly char[] s_comma = { ',' };
 
-    private const string MimeTypeSvg = "image/svg+xml";
+    internal const string MimeTypeSvg = "image/svg+xml";
 
     private static byte[] GZipMagicHeaderBytes => new byte[] { 0x1f, 0x8b };
 
@@ -105,7 +103,7 @@ internal static class SvgService
             return default;
         }
 
-        var svgElementById = svgElement.OwnerDocument?.GetElementById(uri);
+        var svgElementById = GetElementByLink(svgElement.OwnerDocument, uri);
         if (svgElementById is { })
         {
             return svgElementById as T;
@@ -114,11 +112,46 @@ internal static class SvgService
         return default;
     }
 
+    //was previously: SvgDocument.GetElementById(Uri), which fetches another document itself, once for
+    // every look-up and without a useful time limit, and throws when it cannot
+    internal static SvgElement GetElementByLink(SvgDocument document, Uri uri)
+    {
+        if (document is null || uri is null)
+        {
+            return null;
+        }
+
+        var link = uri.OriginalString.Trim();
+        if (link.StartsWith("url(", StringComparison.OrdinalIgnoreCase) && link.EndsWith(")", StringComparison.Ordinal))
+        {
+            link = link.Substring(4, link.Length - 5).Trim().Trim('"', '\'').Trim();
+        }
+
+        var fragmentIndex = link.LastIndexOf('#');
+        if (fragmentIndex <= 0)
+        {
+            return document.GetElementById(uri);
+        }
+
+        // The fragment is looked up as a local link is, so that an escaped id is found.
+        return Uri.TryCreate(link.Substring(0, fragmentIndex), UriKind.RelativeOrAbsolute, out var documentUri)
+            ? SvgExternalResources.GetDocument(document, documentUri)?.GetElementById(new Uri(link.Substring(fragmentIndex), UriKind.Relative))
+            : null;
+    }
+
     internal static bool ElementReferencesUri<T>(this T svgElement, Func<T, Uri> getUri, HashSet<Uri> uris, SvgElement svgReferencedElement) where T : SvgElement
     {
         if (svgReferencedElement is null)
         {
             return false;
+        }
+
+        // Only references to elements of the type T are remembered below, so a cycle through others (markers
+        // that use each other) is not seen there. It ends here, before the stack does.
+        //was previously: no check; such a cycle recursed until the stack overflowed
+        if (!SvgSceneReferenceGuard.HasSufficientStack)
+        {
+            return true;
         }
 
         if (svgReferencedElement is T svgElementT)
@@ -181,7 +214,7 @@ internal static class SvgService
     {
         if (svgElement.TryGetAttribute(name, out string uriString))
         {
-            return new Uri(uriString, UriKind.RelativeOrAbsolute);
+            return Uri.TryCreate(uriString, UriKind.RelativeOrAbsolute, out var uri) ? uri : default; //was previously: new Uri(uriString, UriKind.RelativeOrAbsolute), which threw for a value that is no URI
         }
 
         return default;
@@ -190,6 +223,79 @@ internal static class SvgService
     internal static bool TryGetAttribute(this SvgElement svgElement, string name, out string value)
     {
         return svgElement.TryGetAttribute(name, out value);
+    }
+
+    // image-rendering (SVG 1.1, 11.7.5) is inherited. "optimizeSpeed" asks for the picture elements as they are,
+    // and CSS Images 3 reads it as "pixelated".
+    //was previously: the property was ignored, every picture was smoothed
+    internal static SKFilterQuality GetImageFilterQuality(SvgElement element)
+    {
+        for (var current = element; current is not null; current = current.Parent)
+        {
+            if (current.TryGetAttribute("image-rendering", out string value) &&
+                !string.IsNullOrWhiteSpace(value) &&
+                value.Trim() is var trimmed &&
+                trimmed != "inherit")
+            {
+                return trimmed is "optimizeSpeed" or "pixelated" or "crisp-edges"
+                    ? SKFilterQuality.None
+                    : SKFilterQuality.High;
+            }
+        }
+
+        return SKFilterQuality.High;
+    }
+
+    // clip-path, mask and filter apply to container elements as well (SVG 1.1, 14.3.5, 14.4 and 15.4). The
+    // parser knows the properties of SvgVisualElement; those of svg, mask, a and pattern elements are read here.
+    //was previously: they were ignored on svg, mask, a and pattern elements
+    internal static Uri GetClipPathUri(SvgElement element)
+    {
+        return element is SvgVisualElement visualElement ? visualElement.ClipPath : GetPropertyUri(element, "clip-path");
+    }
+
+    // Not of a mask: filter applies to container elements except mask (SVG 1.1, 15.4).
+    internal static Uri GetFilterUri(SvgElement element)
+    {
+        if (element is SvgMask)
+        {
+            return null;
+        }
+
+        return element is SvgVisualElement visualElement ? visualElement.Filter : GetPropertyUri(element, "filter");
+    }
+
+    internal static Uri GetMaskUri(SvgElement element)
+    {
+        return GetPropertyUri(element, "mask");
+    }
+
+    internal static bool HasGroupProperties(SvgElement element)
+    {
+        return element is SvgVisualElement or SvgFragment or SvgMask or SvgAnchor or SvgPatternServer;
+    }
+
+    internal static bool IsDisplayNone(SvgElement element)
+    {
+        var display = element is SvgVisualElement visualElement
+            ? visualElement.Display
+            : element.TryGetAttribute("display", out var value) ? value : null;
+        return string.Equals(display?.Trim(), "none", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Uri GetPropertyUri(SvgElement element, string name)
+    {
+        if (element is null || !element.TryGetAttribute(name, out var value) || string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        value = value.Trim();
+        return !value.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+               !value.Equals("inherit", StringComparison.OrdinalIgnoreCase) &&
+               Uri.TryCreate(value, UriKind.RelativeOrAbsolute, out var uri)
+            ? uri
+            : null;
     }
 
     internal static T GetUriElementReference<T>(this SvgElement svgOwnerElement, string name, HashSet<Uri> uris)
@@ -366,6 +472,47 @@ internal static class SvgService
         return GetImageUri(uriString, (SvgElement)svgOwnerDocument);
     }
 
+    // False for a missing link and for one that is no URI; the element then has no picture.
+    internal static bool TryGetImageUri(string uriString, SvgElement svgOwnerElement, out Uri uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(uriString))
+        {
+            return false;
+        }
+
+        try
+        {
+            uri = GetImageUri(uriString, svgOwnerElement);
+            return true;
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+    }
+
+    // SvgUnitConverter throws for a value that is no length. SVG treats such an attribute as if it
+    // was not specified (as in browsers; SVG 1.1, F.2 would end the drawing at the element in error).
+    internal static bool TryParseUnit(string value, out SvgUnit unit)
+    {
+        unit = default;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        try
+        {
+            unit = SvgUnitConverter.Parse(value.AsSpan().Trim());
+            return !float.IsNaN(unit.Value) && !float.IsInfinity(unit.Value);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     internal static Uri GetImageUri(string uriString, SvgElement svgOwnerElement)
     {
         // Uri MaxLength is 65519 (https://msdn.microsoft.com/en-us/library/z6c2z492.aspx)
@@ -383,12 +530,38 @@ internal static class SvgService
         {
             if (TryGetBaseUri(svgOwnerElement, out var baseUri))
             {
-                uri = new Uri(baseUri, uri);
+                uri = ResolveLink(baseUri, uri);
             }
         }
 
         return uri;
     }
+
+    // A Uri made from a file path takes '%' and '#' of a relative link as letters of the file name: "a%20b.png"
+    // was looked for under this very name, and "a.svg#id" too. Made from the text of its address it reads a link
+    // as a link. A file that really has such a name is still found.
+    //was previously: new Uri(baseUri, link)
+    internal static Uri ResolveLink(Uri baseUri, Uri link)
+    {
+        if (!baseUri.IsAbsoluteUri || !baseUri.IsFile)
+        {
+            return new Uri(baseUri, link);
+        }
+
+        var uri = new Uri(new Uri(baseUri.AbsoluteUri, UriKind.Absolute), link);
+        if (uri.IsFile && link.OriginalString.IndexOfAny(s_escapeCharacters) >= 0 && !System.IO.File.Exists(uri.LocalPath))
+        {
+            var literalUri = new Uri(baseUri, link);
+            if (System.IO.File.Exists(literalUri.LocalPath))
+            {
+                return literalUri;
+            }
+        }
+
+        return uri;
+    }
+
+    private static readonly char[] s_escapeCharacters = { '%', '#' };
 
     private static bool TryGetBaseUri(SvgElement svgOwnerElement, out Uri baseUri)
     {
@@ -420,7 +593,7 @@ internal static class SvgService
                     return false;
                 }
 
-                nextBaseUri = new Uri(resolvedBaseUri, nextBaseUri);
+                nextBaseUri = ResolveLink(resolvedBaseUri, nextBaseUri);
             }
 
             resolvedBaseUri = nextBaseUri;
@@ -480,60 +653,11 @@ internal static class SvgService
         return GetImage(uriString, (SvgElement)svgOwnerDocument, assetLoader);
     }
 
+    //was previously: WebRequest in GetImageFromWeb, any scheme WebRequest knows, no useful time limit, and a
+    // failure written to Debug, which is not in a Release build
     internal static object GetImage(string uriString, SvgElement svgOwnerElement, ISvgAssetLoader assetLoader)
     {
-        try
-        {
-            var uri = GetImageUri(uriString, svgOwnerElement);
-            if (uri.IsAbsoluteUri && uri.Scheme == "data")
-            {
-                return GetImageFromDataUri(uriString, svgOwnerElement, assetLoader);
-            }
-
-            return GetImageFromWeb(uri, assetLoader);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine(ex.Message);
-            Debug.WriteLine(ex.StackTrace);
-            return default;
-        }
-    }
-
-    internal static object GetImageFromWeb(Uri uri, ISvgAssetLoader assetLoader)
-    {
-#pragma warning disable 618, SYSLIB0014
-        var request = WebRequest.Create(uri);
-#pragma warning restore 618, SYSLIB0014
-        using var response = request.GetResponse();
-        using var stream = response.GetResponseStream();
-
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalse
-        if (stream is null)
-        {
-            return default;
-        }
-
-        if (stream.CanSeek)
-        {
-            stream.Position = 0;
-        }
-
-        var isSvgMimeType = response.ContentType.StartsWith(MimeTypeSvg, StringComparison.OrdinalIgnoreCase);
-        var isSvg = uri.LocalPath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
-        var isSvgz = uri.LocalPath.EndsWith(".svgz", StringComparison.OrdinalIgnoreCase);
-
-        if (isSvgMimeType || isSvg)
-        {
-            return LoadSvg(stream, uri);
-        }
-
-        if (isSvgMimeType || isSvgz)
-        {
-            return LoadSvgz(stream, uri);
-        }
-
-        return assetLoader.LoadImage(stream);
+        return SvgExternalResources.GetImage(uriString, svgOwnerElement, assetLoader);
     }
 
     internal static object GetImageFromDataUri(string uriString, SvgElement svgOwnerElement, ISvgAssetLoader assetLoader)
@@ -552,8 +676,10 @@ internal static class SvgService
             throw new Exception("Invalid data URI");
         }
 
-        var mimeType = "text/plain";
-        var charset = "US-ASCII";
+        // Without a media type the content decides, as in browsers.
+        //was previously: the media type was text/plain then, and there was no picture
+        var mimeType = string.Empty;
+        var charset = string.Empty;
         var base64 = false;
 
         var headers = new List<string>(uriString.Substring(headerStartIndex, headerEndIndex - headerStartIndex).Split(';'));
@@ -561,7 +687,6 @@ internal static class SvgService
         {
             mimeType = headers[0].Trim();
             headers.RemoveAt(0);
-            charset = string.Empty;
         }
 
         if (headers.Count > 0 &&
@@ -586,59 +711,62 @@ internal static class SvgService
             }
         }
 
-        var data = uriString.Substring(headerEndIndex + 1);
-        if (mimeType.Equals(MimeTypeSvg, StringComparison.OrdinalIgnoreCase))
-        {
-            if (base64)
-            {
-                var bytes = Convert.FromBase64String(data);
-                if (bytes.Length > 2)
-                {
-                    var isCompressed = bytes[0] == GZipMagicHeaderBytes[0] && bytes[1] == GZipMagicHeaderBytes[1];
-                    if (isCompressed)
-                    {
-                        using var bytesStream = new System.IO.MemoryStream(bytes);
-                        return LoadSvgz(bytesStream, imageBaseUri);
-                    }
-                }
+        // The data of a URI may be percent-encoded, with base64 as well as without (RFC 2397).
+        //was previously: it was used as written, so an encoded SVG document gave no picture
+        var data = Uri.UnescapeDataString(uriString.Substring(headerEndIndex + 1));
+        var isText = !base64;
+        var bytes = base64 ? Convert.FromBase64String(data) : Encoding.UTF8.GetBytes(data);
+        var isCompressed = bytes.Length > 2 && bytes[0] == GZipMagicHeaderBytes[0] && bytes[1] == GZipMagicHeaderBytes[1];
 
-                var encoding = string.IsNullOrEmpty(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset);
-                data = encoding.GetString(bytes);
+        var isSvg = mimeType.Equals(MimeTypeSvg, StringComparison.OrdinalIgnoreCase) ||
+                    (mimeType.Length == 0 && (isCompressed || StartsWithMarkup(bytes)));
+        if (isSvg)
+        {
+            if (isCompressed)
+            {
+                using var compressedStream = new System.IO.MemoryStream(bytes);
+                return LoadSvgz(compressedStream, imageBaseUri);
             }
 
-            var buffer = Encoding.Default.GetBytes(data);
-            using var stream = new System.IO.MemoryStream(buffer);
+            if (!isText && !string.IsNullOrEmpty(charset))
+            {
+                // The charset of the link counts, and not what the document says of its encoding; a byte order mark
+                // counts before both (RFC 7303, 3).
+                //was previously: only the encodings .NET has without its code pages, and what the document said counted again
+                var encoding = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)
+                    ? Encoding.UTF8
+                    : CodePagesEncodingProvider.Instance.GetEncoding(charset) ?? Encoding.GetEncoding(charset);
+                var svgDocument = FromSvg(encoding.GetString(bytes).TrimStart('\uFEFF'));
+                svgDocument.BaseUri = imageBaseUri;
+                return svgDocument;
+            }
+
+            using var stream = new System.IO.MemoryStream(bytes);
             return LoadSvg(stream, imageBaseUri);
         }
 
-        if (mimeType.StartsWith("image/", StringComparison.Ordinal) ||
-            mimeType.StartsWith("img/", StringComparison.Ordinal))
+        if (mimeType.Length == 0 ||
+            mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+            mimeType.StartsWith("img/", StringComparison.OrdinalIgnoreCase))
         {
-            if (base64)
-            {
-                var bytes = Convert.FromBase64String(data);
-                if (bytes.Length > 2)
-                {
-                    var isCompressed = bytes[0] == GZipMagicHeaderBytes[0] && bytes[1] == GZipMagicHeaderBytes[1];
-                    if (isCompressed)
-                    {
-                        using var bytesStream = new System.IO.MemoryStream(bytes);
-                        return LoadSvgz(bytesStream, svgOwnerElement.OwnerDocument.BaseUri);
-                    }
-                }
-
-                using var stream = new System.IO.MemoryStream(bytes);
-                return assetLoader.LoadImage(stream);
-            }
-            else
-            {
-                var bytes = Encoding.Default.GetBytes(data);
-                using var stream = new System.IO.MemoryStream(bytes);
-                return assetLoader.LoadImage(stream);
-            }
+            using var stream = new System.IO.MemoryStream(bytes);
+            return isCompressed
+                ? LoadSvgz(stream, svgOwnerElement.OwnerDocument.BaseUri)
+                : assetLoader.LoadImage(stream);
         }
 
         return default;
+    }
+
+    private static bool StartsWithMarkup(byte[] bytes)
+    {
+        var index = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        while (index < bytes.Length && char.IsWhiteSpace((char)bytes[index]))
+        {
+            index++;
+        }
+
+        return index < bytes.Length && bytes[index] == (byte)'<';
     }
 
     internal static SvgDocument LoadSvg(System.IO.Stream stream, Uri baseUri)
@@ -666,6 +794,25 @@ internal static class SvgService
     // <returns>The computed dimensions.</returns>
     public static SKSize GetDimensions(SvgFragment svgFragment, SKRect skViewport = default)
     {
+        var size = GetExactDimensions(svgFragment, skViewport);
+        var hasViewBox = svgFragment.ViewBox.Width > 0 && svgFragment.ViewBox.Height > 0;
+        return new SKSize(RoundSize(size.Width, hasViewBox), RoundSize(size.Height, hasViewBox));
+    }
+
+    // To whole units, but not to nothing: a viewBox would be drawn at the scale 0.
+    //was previously: Math.Round alone, so a document with a size below half a unit and a viewBox drew nothing
+    private static float RoundSize(float value, bool hasViewBox)
+    {
+        var rounded = (float)Math.Round(value);
+        return rounded == 0f && value > 0f && hasViewBox ? value : rounded;
+    }
+
+    // <summary>
+    // The size of an svg element without rounding. Only the size of a picture is rounded; an svg element inside another
+    // one is a part of its drawing.
+    // </summary>
+    internal static SKSize GetExactDimensions(SvgFragment svgFragment, SKRect skViewport)
+    {
         float w, h;
         var isWidthperc = svgFragment.Width.Type == SvgUnitType.Percentage;
         var isHeightperc = svgFragment.Height.Type == SvgUnitType.Percentage;
@@ -692,10 +839,15 @@ internal static class SvgService
                 svgFragment.ViewBox.Height);
         }
 
+        // Where a viewBox begins says nothing about the size. Only a document without a viewBox, whose viewport is the
+        // bounds of its content, reaches from (0,0) to the end of these.
+        //was previously: the left and top were added for a viewBox too, so "-50 -50 100 100" gave a picture of 50 by 50
+        var hasViewBox = svgFragment.ViewBox.Width > 0 && svgFragment.ViewBox.Height > 0;
+
         if (isWidthperc && svgFragment is SvgDocument)
         {
             var bounds = percentViewport;
-            w = (bounds.Width + bounds.Left) * (svgFragment.Width.Value * 0.01f);
+            w = (hasViewBox ? bounds.Width : bounds.Width + bounds.Left) * (svgFragment.Width.Value * 0.01f);
         }
         else
         {
@@ -705,7 +857,7 @@ internal static class SvgService
         if (isHeightperc && svgFragment is SvgDocument)
         {
             var bounds = percentViewport;
-            h = (bounds.Height + bounds.Top) * (svgFragment.Height.Value * 0.01f);
+            h = (hasViewBox ? bounds.Height : bounds.Height + bounds.Top) * (svgFragment.Height.Value * 0.01f);
         }
         else
         {
@@ -722,7 +874,35 @@ internal static class SvgService
             h = 0f;
         }
 
-        return new SKSize((float)Math.Round(w), (float)Math.Round(h));
+        return new SKSize(w, h);
+    }
+
+    // <summary>
+    // The viewport that the percentages of the size of a root element refer to, for compiling it: the one the caller
+    // has, otherwise the size of the viewBox. It is the resolved size where no percentage of the root changes it.
+    // </summary>
+    //was previously: always the resolved size, so a percentage was taken a second time, of its own result: the content
+    // of width="50%" height="50%" filled a quarter of its picture
+    internal static SKRect GetRootCompilationViewport(SvgFragment svgFragment, SKRect outerViewport, SKRect resolvedViewport)
+    {
+        if (!IsPartOfViewport(svgFragment.Width) && !IsPartOfViewport(svgFragment.Height))
+        {
+            return resolvedViewport;
+        }
+
+        if (!outerViewport.IsEmpty)
+        {
+            return SKRect.Create(0f, 0f, outerViewport.Width, outerViewport.Height);
+        }
+
+        return svgFragment.ViewBox.Width > 0f && svgFragment.ViewBox.Height > 0f
+            ? SKRect.Create(0f, 0f, svgFragment.ViewBox.Width, svgFragment.ViewBox.Height)
+            : resolvedViewport;
+    }
+
+    private static bool IsPartOfViewport(SvgUnit size)
+    {
+        return size.Type == SvgUnitType.Percentage && Math.Abs(size.Value - 100f) > 0.0001f;
     }
 
     // <summary>Opens an SVG document from a file path.</summary>
@@ -747,7 +927,13 @@ internal static class SvgService
         gzipStream.CopyTo(memoryStream);
         memoryStream.Position = 0;
 
-        return Open(memoryStream, parameters);
+        var svgDocument = Open(memoryStream, parameters);
+        if (svgDocument is { })
+        {
+            svgDocument.BaseUri = new Uri(System.IO.Path.GetFullPath(path), UriKind.Absolute); //was previously: no address, so relative links in an .svgz file led nowhere
+        }
+
+        return svgDocument;
     }
 
     // <summary>Opens an SVG or VectorDrawable document from a file path, detecting format by extension.</summary>
@@ -764,6 +950,48 @@ internal static class SvgService
             ".xml" => IsVectorDrawablePath(path) ? OpenVectorDrawable(path, parameters) : OpenSvg(path, parameters),
             _ => OpenSvg(path, parameters),
         };
+    }
+
+    // The same as Open(path, parameters), but without the files of the document's @import rules when external
+    // resources are off: the parser imports nothing for a document without an address, which is set afterwards.
+    internal static SvgDocument Open(string path, SvgParameters? parameters, bool enableExternalResources)
+    {
+        if (enableExternalResources || path is null)
+        {
+            return Open(path, parameters);
+        }
+
+        var extension = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        if (extension == ".svgz" || (extension == ".xml" && IsVectorDrawablePath(path)))
+        {
+            return Open(path, parameters);
+        }
+
+        using var fileStream = System.IO.File.OpenRead(path);
+        var svgDocument = Open(fileStream, parameters);
+        if (svgDocument is { })
+        {
+            svgDocument.BaseUri = new Uri(System.IO.Path.GetFullPath(path), UriKind.Absolute);
+        }
+
+        return svgDocument;
+    }
+
+    internal static SvgDocument Open(XmlReader reader, bool enableExternalResources)
+    {
+        if (enableExternalResources || reader is null)
+        {
+            return Open(reader);
+        }
+
+        var baseUri = reader.BaseURI;
+        var svgDocument = Open(new XmlReaderWithoutBaseUri(reader));
+        if (svgDocument is { } && Uri.TryCreate(baseUri, UriKind.Absolute, out var uri))
+        {
+            svgDocument.BaseUri = uri;
+        }
+
+        return svgDocument;
     }
 
     // <summary>Opens a VectorDrawable document from a file path.</summary>
@@ -837,15 +1065,25 @@ internal static class SvgService
 
     private static bool IsVectorDrawablePath(string path)
     {
+        //was previously: DtdProcessing.Prohibit, so an .xml file with the document type of SVG was not loaded
         var settings = new XmlReaderSettings
         {
-            DtdProcessing = DtdProcessing.Prohibit,
+            DtdProcessing = DtdProcessing.Ignore,
+            XmlResolver = null,
             IgnoreComments = true,
             IgnoreProcessingInstructions = true
         };
 
-        using var fileStream = System.IO.File.OpenRead(path);
-        using var xmlReader = XmlReader.Create(fileStream, settings);
-        return VectorDrawableConverter.IsVectorDrawable(xmlReader);
+        try
+        {
+            using var fileStream = System.IO.File.OpenRead(path);
+            using var xmlReader = XmlReader.Create(fileStream, settings);
+            return VectorDrawableConverter.IsVectorDrawable(xmlReader);
+        }
+        catch (XmlException)
+        {
+            // This reader does not know the code pages; the SVG parser does, and says what is wrong with other files.
+            return false;
+        }
     }
 }

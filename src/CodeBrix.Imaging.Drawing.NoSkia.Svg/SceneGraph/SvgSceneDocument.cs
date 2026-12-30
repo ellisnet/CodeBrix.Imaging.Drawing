@@ -228,6 +228,8 @@ internal sealed class SvgSceneDocument
             throw new ArgumentNullException(nameof(element));
         }
 
+        // The application changed something: what could not be fetched before may be there now.
+        SvgExternalResources.Retry(SourceDocument);
         return SvgSceneCompiler.ApplyMutation(this, element, changedAttributes);
     }
 
@@ -568,6 +570,66 @@ internal sealed class SvgSceneDocument
         {
             ResolveRuntimePayload(node);
         }
+
+        // A filter draws its element's content into its source graphic, so the content comes first.
+        //was previously: the filter was resolved together with the other values, before those of the
+        // descendants: clip paths, masks and filters inside a filtered group were missing in it
+        var nodes = new List<SvgSceneNode>();
+        CollectDescendantsFirst(root, nodes);
+        foreach (var node in nodes)
+        {
+            ResolveRuntimeFilter(node);
+        }
+    }
+
+    private static void CollectDescendantsFirst(SvgSceneNode root, List<SvgSceneNode> nodes)
+    {
+        var stack = new Stack<(SvgSceneNode Node, int NextChild)>();
+        stack.Push((root, 0));
+        while (stack.Count > 0)
+        {
+            var (node, nextChild) = stack.Pop();
+            if (nextChild < node.Children.Count)
+            {
+                stack.Push((node, nextChild + 1));
+                stack.Push((node.Children[nextChild], 0));
+            }
+            else
+            {
+                nodes.Add(node);
+            }
+        }
+    }
+
+    private void ResolveRuntimeFilter(SvgSceneNode node)
+    {
+        if (!node.IsRenderable ||
+            node.Element is not { } element ||
+            !SvgService.HasGroupProperties(element) ||
+            IgnoreAttributes.HasFlag(DrawAttributes.Filter))
+        {
+            return;
+        }
+
+        if (SvgService.GetFilterUri(element) is { } filter &&
+            !FilterEffectsService.IsNone(filter) &&
+            string.IsNullOrWhiteSpace(node.FilterResourceKey))
+        {
+            node.Filter = null;
+            node.FilterClip = null;
+        }
+        else if (ResolveFilterPayload(node) is { } filterPayload)
+        {
+            if (filterPayload.IsValid)
+            {
+                node.Filter = filterPayload.FilterPaint?.DeepClone();
+                node.FilterClip = filterPayload.FilterClip;
+            }
+            else
+            {
+                node.SuppressSubtreeRendering = true;
+            }
+        }
     }
 
     private void ResolveRuntimePayload(SvgSceneNode node)
@@ -583,6 +645,15 @@ internal sealed class SvgSceneDocument
         {
             node.IsVisible = true;
             node.IsDisplayNone = false;
+        }
+
+        if (element is SvgFragment or SvgMask or SvgAnchor or SvgPatternServer)
+        {
+            node.ClipPath = ResolveClipPath(node);
+            node.Filter = null;
+            node.FilterClip = null;
+            node.SuppressSubtreeRendering = false;
+            ResolveMask(node);
         }
 
         if (element is SvgVisualElement visualElement)
@@ -601,45 +672,24 @@ internal sealed class SvgSceneDocument
                 ? SvgScenePaintingService.GetStrokePaint(visualElement, node.GeometryBounds, AssetLoader, IgnoreAttributes)
                 : null;
             node.StrokeWidth = node.Stroke?.StrokeWidth ?? 0f;
-            node.SetMask(null);
-            node.MaskPaint = null;
-            node.MaskDstIn = null;
             node.Filter = null;
             node.FilterClip = null;
             node.SuppressSubtreeRendering = false;
+            ResolveMask(node);
+        }
+    }
 
-            if (!IgnoreAttributes.HasFlag(DrawAttributes.Mask))
-            {
-                if (ResolveMaskPayload(node) is { } maskPayload)
-                {
-                    node.SetMask(maskPayload.MaskNode);
-                    node.MaskPaint = maskPayload.MaskPaint.DeepClone();
-                    node.MaskDstIn = maskPayload.MaskDstIn.DeepClone();
-                }
-            }
+    private void ResolveMask(SvgSceneNode node)
+    {
+        node.SetMask(null);
+        node.MaskPaint = null;
+        node.MaskDstIn = null;
 
-            if (!IgnoreAttributes.HasFlag(DrawAttributes.Filter))
-            {
-                if (visualElement.Filter is { } filter &&
-                    !FilterEffectsService.IsNone(filter) &&
-                    string.IsNullOrWhiteSpace(node.FilterResourceKey))
-                {
-                    node.Filter = null;
-                    node.FilterClip = null;
-                }
-                else if (ResolveFilterPayload(node) is { } filterPayload)
-                {
-                    if (filterPayload.IsValid)
-                    {
-                        node.Filter = filterPayload.FilterPaint?.DeepClone();
-                        node.FilterClip = filterPayload.FilterClip;
-                    }
-                    else
-                    {
-                        node.SuppressSubtreeRendering = true;
-                    }
-                }
-            }
+        if (!IgnoreAttributes.HasFlag(DrawAttributes.Mask) && ResolveMaskPayload(node) is { } maskPayload)
+        {
+            node.SetMask(maskPayload.MaskNode);
+            node.MaskPaint = maskPayload.MaskPaint.DeepClone();
+            node.MaskDstIn = maskPayload.MaskDstIn.DeepClone();
         }
     }
 

@@ -153,8 +153,22 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
 
         for (; i < text.Length; i++)
         {
-            var hasMatch = MatchCharacter(char.ConvertToUtf32(text, i), out var matchedFamily);
-            if (currentHasFamily && char.IsWhiteSpace(text, i))
+            // A joiner in front is in the font of the letter after it.
+            var letterIndex = i;
+            while (i == 0 && letterIndex + 1 < text.Length && IsInvisibleJoiner(text[letterIndex]))
+            {
+                letterIndex++;
+            }
+
+            var hasMatch = MatchCharacter(char.ConvertToUtf32(text, letterIndex), out var matchedFamily);
+            if (i > 0 && currentHasFamily && !char.IsWhiteSpace(text, i) && ExtendsPreviousCharacter(text, i) &&
+                (IsInvisibleJoiner(text[i]) || CanRenderCodepoint(GetMetrics(currentFamily), char.ConvertToUtf32(text, i))))
+            {
+                // A mark, a joiner and what it joins stay in the font of the letter they belong to.
+                hasMatch = true;
+                matchedFamily = currentFamily;
+            }
+            else if (currentHasFamily && char.IsWhiteSpace(text, i))
             {
                 // Keep whitespace in the active span so the run stays attached to the
                 // surrounding text instead of splitting on a font fallback for spaces.
@@ -188,6 +202,19 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
 
         return ret;
     }
+
+    private static bool ExtendsPreviousCharacter(string text, int index)
+    {
+        return IsInvisibleJoiner(text[index]) ||
+               text[index - 1] == '\u200D' ||
+               System.Globalization.CharUnicodeInfo.GetUnicodeCategory(text, index) is
+                   System.Globalization.UnicodeCategory.NonSpacingMark or
+                   System.Globalization.UnicodeCategory.SpacingCombiningMark or
+                   System.Globalization.UnicodeCategory.EnclosingMark;
+    }
+
+    // The zero width joiner and non-joiner and the variation selectors draw nothing themselves.
+    private static bool IsInvisibleJoiner(char value) => value is '\u200C' or '\u200D' or >= '\uFE00' and <= '\uFE0F';
 
     // <inheritdoc />
     public SKFontMetrics GetFontMetrics(SKPaint paint)

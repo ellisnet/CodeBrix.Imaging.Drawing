@@ -31,7 +31,7 @@ internal static class PaintingService
         return new SKColor(colour.R, colour.G, colour.B, alpha);
     }
 
-    internal static SKColor? GetColor(SvgVisualElement svgVisualElement, SvgPaintServer server)
+    internal static SKColor? GetColor(SvgElement svgVisualElement, SvgPaintServer server)
     {
         if (server is SvgDeferredPaintServer svgDeferredPaintServer)
         {
@@ -44,566 +44,6 @@ internal static class PaintingService
         }
 
         return new SKColor(0x00, 0x00, 0x00, 0xFF);
-    }
-
-    internal static SKPathEffect CreateDash(SvgElement svgElement, SKRect skBounds)
-    {
-        var strokeDashArray = svgElement.StrokeDashArray;
-        var strokeDashOffset = svgElement.StrokeDashOffset;
-        var count = strokeDashArray.Count;
-
-        if (strokeDashArray is { } && count > 0)
-        {
-            var isOdd = count % 2 != 0;
-            var sum = 0f;
-            float[] intervals = new float[isOdd ? count * 2 : count];
-            for (var i = 0; i < count; i++)
-            {
-                var dash = strokeDashArray[i].ToDeviceValue(UnitRenderingType.Other, svgElement, skBounds);
-                if (dash < 0f)
-                {
-                    return default;
-                }
-
-                intervals[i] = dash;
-
-                if (isOdd)
-                {
-                    intervals[i + count] = intervals[i];
-                }
-
-                sum += dash;
-            }
-
-            if (sum <= 0f)
-            {
-                return default;
-            }
-
-            var phase = strokeDashOffset.ToDeviceValue(UnitRenderingType.Other, svgElement, skBounds);
-
-            return SKPathEffect.CreateDash(intervals, phase);
-        }
-
-        return default;
-    }
-
-    private static List<SvgGradientServer> GetLinkedGradientServer(SvgGradientServer svgGradientServer, SvgVisualElement svgVisualElement)
-    {
-        var svgGradientServers = new List<SvgGradientServer>();
-        var currentGradientServer = svgGradientServer;
-        do
-        {
-            svgGradientServers.Add(currentGradientServer);
-            currentGradientServer = SvgDeferredPaintServer.TryGet<SvgGradientServer>(currentGradientServer.InheritGradient, svgVisualElement);
-        } while (currentGradientServer is { } && currentGradientServer != svgGradientServer);
-        return svgGradientServers;
-    }
-
-    private static void GetStopsImpl(
-        SvgGradientServer svgGradientServer,
-        SKRect skBounds,
-        List<SKColor> colors,
-        List<float> colorPos,
-        SvgVisualElement svgVisualElement,
-        float opacity,
-        DrawAttributes ignoreAttributes,
-        bool isLinearRgb)
-    {
-        foreach (var child in svgGradientServer.Children)
-        {
-            if (child is SvgGradientStop svgGradientStop)
-            {
-                var server = svgGradientStop.StopColor;
-                if (server is SvgDeferredPaintServer svgDeferredPaintServer)
-                {
-                    // Gradient stop paint servers resolve in the gradient definition context, not
-                    // on the consuming element. This matters for currentColor/inherit cases like
-                    // W3C pservers-grad-18-b where the gradient is defined under one color scope
-                    // and referenced from another.
-                    server = SvgDeferredPaintServer.TryGet<SvgPaintServer>(svgDeferredPaintServer, svgGradientStop);
-                    if (server is null)
-                    {
-                        // TODO: server is sometimes null with currentColor
-                    }
-                }
-
-                if (server is SvgColorServer stopColorSvgColorServer)
-                {
-                    var stopOpacity = AdjustSvgOpacity(svgGradientStop.StopOpacity);
-                    var stopColor = GetColor(stopColorSvgColorServer, opacity * stopOpacity, ignoreAttributes);
-                    if (isLinearRgb)
-                    {
-                        stopColor = ToLinear(stopColor);
-                    }
-                    var offset = svgGradientStop.Offset.ToDeviceValue(UnitRenderingType.Horizontal, svgGradientServer, skBounds);
-                    offset /= skBounds.Width;
-                    colors.Add(stopColor);
-                    colorPos.Add(offset);
-                }
-            }
-        }
-    }
-
-    internal static void GetStops(
-        List<SvgGradientServer> svgReferencedGradientServers,
-        SKRect skBounds,
-        List<SKColor> colors,
-        List<float> colorPos,
-        SvgVisualElement svgVisualElement,
-        float opacity,
-        DrawAttributes ignoreAttributes,
-        bool isLinearRgb)
-    {
-        foreach (var svgReferencedGradientServer in svgReferencedGradientServers)
-        {
-            if (colors.Count == 0)
-            {
-                GetStopsImpl(svgReferencedGradientServer, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes, isLinearRgb);
-                if (colors.Count > 0)
-                {
-                    return;
-                }
-            }
-        }
-    }
-
-    private static void AdjustStopColorPos(List<float> colorPos)
-    {
-        var maxPos = float.MinValue;
-        for (var i = 0; i < colorPos.Count; i++)
-        {
-            var pos = colorPos[i];
-            if (pos > maxPos)
-            {
-                maxPos = pos;
-            }
-            else if (pos < maxPos)
-            {
-                colorPos[i] = maxPos;
-            }
-        }
-    }
-
-    internal static SKColorF[] ToSkColorF(this SKColor[] skColors)
-    {
-        var skColorsF = new SKColorF[skColors.Length];
-
-        for (var i = 0; i < skColors.Length; i++)
-        {
-            skColorsF[i] = skColors[i];
-        }
-
-        return skColorsF;
-    }
-
-    private static SKColor ToLinear(SKColor color)
-    {
-        byte r = (byte)Math.Round(FilterEffectsService.SRGBToLinear(color.Red / 255f) * 255f);
-        byte g = (byte)Math.Round(FilterEffectsService.SRGBToLinear(color.Green / 255f) * 255f);
-        byte b = (byte)Math.Round(FilterEffectsService.SRGBToLinear(color.Blue / 255f) * 255f);
-        return new SKColor(r, g, b, color.Alpha);
-    }
-
-    internal static SvgColorInterpolation GetColorInterpolation(SvgElement svgElement)
-    {
-        return svgElement.ColorInterpolation switch
-        {
-            SvgColorInterpolation.Auto => SvgColorInterpolation.SRGB,
-            SvgColorInterpolation.SRGB => SvgColorInterpolation.SRGB,
-            SvgColorInterpolation.LinearRGB => SvgColorInterpolation.LinearRGB,
-            _ => SvgColorInterpolation.SRGB,
-        };
-    }
-
-    internal static SKShader CreateLinearGradient(SvgLinearGradientServer svgLinearGradientServer, SKRect skBounds, SvgVisualElement svgVisualElement, float opacity, DrawAttributes ignoreAttributes, SKColorSpace skColorSpace)
-    {
-        var svgReferencedGradientServers = GetLinkedGradientServer(svgLinearGradientServer, svgVisualElement);
-
-        SvgGradientServer firstSpreadMethod = default;
-        SvgGradientServer firstGradientTransform = default;
-        SvgGradientServer firstGradientUnits = default;
-        SvgLinearGradientServer firstX1 = default;
-        SvgLinearGradientServer firstY1 = default;
-        SvgLinearGradientServer firstX2 = default;
-        SvgLinearGradientServer firstY2 = default;
-
-        foreach (var p in svgReferencedGradientServers)
-        {
-            if (firstSpreadMethod is null)
-            {
-                var pSpreadMethod = p.SpreadMethod;
-                if (pSpreadMethod != SvgGradientSpreadMethod.Pad)
-                {
-                    firstSpreadMethod = p;
-                }
-            }
-            if (firstGradientTransform is null)
-            {
-                var pGradientTransform = p.GradientTransform;
-                if (pGradientTransform is { } && pGradientTransform.Count > 0)
-                {
-                    firstGradientTransform = p;
-                }
-            }
-            if (firstGradientUnits is null)
-            {
-                var pGradientUnits = p.GradientUnits;
-                if (pGradientUnits != SvgCoordinateUnits.ObjectBoundingBox)
-                {
-                    firstGradientUnits = p;
-                }
-            }
-
-            if (p is SvgLinearGradientServer svgLinearGradientServerHref)
-            {
-                if (firstX1 is null)
-                {
-                    var pX1 = svgLinearGradientServerHref.X1;
-                    if (pX1 != SvgUnit.None && SvgService.TryGetAttribute(svgLinearGradientServerHref, "x1", out _))
-                    {
-                        firstX1 = svgLinearGradientServerHref;
-                    }
-                }
-                if (firstY1 is null)
-                {
-                    var pY1 = svgLinearGradientServerHref.Y1;
-                    if (pY1 != SvgUnit.None && SvgService.TryGetAttribute(svgLinearGradientServerHref, "y1", out _))
-                    {
-                        firstY1 = svgLinearGradientServerHref;
-                    }
-                }
-                if (firstX2 is null)
-                {
-                    if (svgLinearGradientServerHref.X2 is { } pX2 && pX2 != SvgUnit.None && SvgService.TryGetAttribute(svgLinearGradientServerHref, "x2", out _))
-                    {
-                        firstX2 = svgLinearGradientServerHref;
-                    }
-                }
-                if (firstY2 is null)
-                {
-                    var pY2 = svgLinearGradientServerHref.Y2;
-                    if (pY2 != SvgUnit.None && SvgService.TryGetAttribute(svgLinearGradientServerHref, "y2", out _))
-                    {
-                        firstY2 = svgLinearGradientServerHref;
-                    }
-                }
-            }
-        }
-
-        var svgSpreadMethod = firstSpreadMethod?.SpreadMethod ?? SvgGradientSpreadMethod.Pad;
-        var svgGradientTransform = firstGradientTransform?.GradientTransform;
-        var svgGradientUnits = firstGradientUnits?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox;
-        var x1Unit = firstX1?.X1 ?? new SvgUnit(SvgUnitType.Percentage, 0f);
-        var y1Unit = firstY1?.Y1 ?? new SvgUnit(SvgUnitType.Percentage, 0f);
-        var x2Unit = firstX2?.X2 ?? new SvgUnit(SvgUnitType.Percentage, 100f);
-        var y2Unit = firstY2?.Y2 ?? new SvgUnit(SvgUnitType.Percentage, 0f);
-
-        var normalizedX1 = x1Unit.Normalize(svgGradientUnits);
-        var normalizedY1 = y1Unit.Normalize(svgGradientUnits);
-        var normalizedX2 = x2Unit.Normalize(svgGradientUnits);
-        var normalizedY2 = y2Unit.Normalize(svgGradientUnits);
-
-        var x1 = normalizedX1.ToDeviceValue(UnitRenderingType.Horizontal, svgLinearGradientServer, skBounds);
-        var y1 = normalizedY1.ToDeviceValue(UnitRenderingType.Vertical, svgLinearGradientServer, skBounds);
-        var x2 = normalizedX2.ToDeviceValue(UnitRenderingType.Horizontal, svgLinearGradientServer, skBounds);
-        var y2 = normalizedY2.ToDeviceValue(UnitRenderingType.Vertical, svgLinearGradientServer, skBounds);
-
-        var skStart = new SKPoint(x1, y1);
-        var skEnd = new SKPoint(x2, y2);
-        var colors = new List<SKColor>();
-        var colorPos = new List<float>();
-
-        var isLinearRgb = skColorSpace == SKColorSpace.SrgbLinear;
-        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes, isLinearRgb);
-        AdjustStopColorPos(colorPos);
-
-        var shaderTileMode = svgSpreadMethod switch
-        {
-            SvgGradientSpreadMethod.Reflect => SKShaderTileMode.Mirror,
-            SvgGradientSpreadMethod.Repeat => SKShaderTileMode.Repeat,
-            _ => SKShaderTileMode.Clamp,
-        };
-        var skColors = colors.ToArray();
-        float[] skColorPos = colorPos.ToArray();
-
-        if (skColors.Length == 0)
-        {
-            return SKShader.CreateColor(new SKColor(0xFF, 0xFF, 0xFF, 0x00), skColorSpace);
-        }
-        else if (skColors.Length == 1)
-        {
-            return SKShader.CreateColor(skColors[0], skColorSpace);
-        }
-
-        if (svgGradientUnits == SvgCoordinateUnits.ObjectBoundingBox)
-        {
-            var skBoundingBoxTransform = new SKMatrix
-            {
-                ScaleX = skBounds.Width,
-                SkewY = 0f,
-                SkewX = 0f,
-                ScaleY = skBounds.Height,
-                TransX = skBounds.Left,
-                TransY = skBounds.Top,
-                Persp0 = 0,
-                Persp1 = 0,
-                Persp2 = 1
-            };
-
-            if (svgGradientTransform is { } && svgGradientTransform.Count > 0)
-            {
-                var gradientTransform = TransformsService.ToMatrix(svgGradientTransform);
-                skBoundingBoxTransform = skBoundingBoxTransform.PreConcat(gradientTransform);
-            }
-
-            var skColorsF = ToSkColorF(skColors);
-            return SKShader.CreateLinearGradient(skStart, skEnd, skColorsF, skColorSpace, skColorPos, shaderTileMode, skBoundingBoxTransform);
-        }
-        else
-        {
-            if (svgGradientTransform is { } && svgGradientTransform.Count > 0)
-            {
-                var gradientTransform = TransformsService.ToMatrix(svgGradientTransform);
-                var skColorsF = ToSkColorF(skColors);
-                return SKShader.CreateLinearGradient(skStart, skEnd, skColorsF, skColorSpace, skColorPos, shaderTileMode, gradientTransform);
-            }
-            else
-            {
-                var skColorsF = ToSkColorF(skColors);
-                return SKShader.CreateLinearGradient(skStart, skEnd, skColorsF, skColorSpace, skColorPos, shaderTileMode);
-            }
-        }
-    }
-
-    internal static SKShader CreateTwoPointConicalGradient(SvgRadialGradientServer svgRadialGradientServer, SKRect skBounds, SvgVisualElement svgVisualElement, float opacity, DrawAttributes ignoreAttributes, SKColorSpace skColorSpace)
-    {
-        var svgReferencedGradientServers = GetLinkedGradientServer(svgRadialGradientServer, svgVisualElement);
-
-        SvgGradientServer firstSpreadMethod = default;
-        SvgGradientServer firstGradientTransform = default;
-        SvgGradientServer firstGradientUnits = default;
-        SvgRadialGradientServer firstCenterX = default;
-        SvgRadialGradientServer firstCenterY = default;
-        SvgRadialGradientServer firstRadius = default;
-        SvgRadialGradientServer firstFocalX = default;
-        SvgRadialGradientServer firstFocalY = default;
-
-        foreach (var p in svgReferencedGradientServers)
-        {
-            if (firstSpreadMethod is null)
-            {
-                var pSpreadMethod = p.SpreadMethod;
-                if (pSpreadMethod != SvgGradientSpreadMethod.Pad)
-                {
-                    firstSpreadMethod = p;
-                }
-            }
-            if (firstGradientTransform is null)
-            {
-                var pGradientTransform = p.GradientTransform;
-                if (pGradientTransform is { } && pGradientTransform.Count > 0)
-                {
-                    firstGradientTransform = p;
-                }
-            }
-            if (firstGradientUnits is null)
-            {
-                var pGradientUnits = p.GradientUnits;
-                if (pGradientUnits != SvgCoordinateUnits.ObjectBoundingBox)
-                {
-                    firstGradientUnits = p;
-                }
-            }
-
-            if (p is SvgRadialGradientServer svgRadialGradientServerHref)
-            {
-                if (firstCenterX is null)
-                {
-                    var pCenterX = svgRadialGradientServerHref.CenterX;
-                    if (pCenterX != SvgUnit.None && SvgService.TryGetAttribute(svgRadialGradientServerHref, "cx", out _))
-                    {
-                        firstCenterX = svgRadialGradientServerHref;
-                    }
-                }
-                if (firstCenterY is null)
-                {
-                    if (svgRadialGradientServerHref.CenterY is { } pCenterY && pCenterY != SvgUnit.None && SvgService.TryGetAttribute(svgRadialGradientServerHref, "cy", out _))
-                    {
-                        firstCenterY = svgRadialGradientServerHref;
-                    }
-                }
-                if (firstRadius is null)
-                {
-                    var pRadius = svgRadialGradientServerHref.Radius;
-                    if (pRadius != SvgUnit.None && SvgService.TryGetAttribute(svgRadialGradientServerHref, "r", out _))
-                    {
-                        firstRadius = svgRadialGradientServerHref;
-                    }
-                }
-                if (firstFocalX is null)
-                {
-                    var pFocalX = svgRadialGradientServerHref.FocalX;
-                    if (pFocalX != SvgUnit.None && SvgService.TryGetAttribute(svgRadialGradientServerHref, "fx", out _))
-                    {
-                        firstFocalX = svgRadialGradientServerHref;
-                    }
-                }
-                if (firstFocalY is null)
-                {
-                    var pFocalY = svgRadialGradientServerHref.FocalY;
-                    if (pFocalY != SvgUnit.None && SvgService.TryGetAttribute(svgRadialGradientServerHref, "fy", out _))
-                    {
-                        firstFocalY = svgRadialGradientServerHref;
-                    }
-                }
-            }
-        }
-
-        var svgSpreadMethod = firstSpreadMethod?.SpreadMethod ?? SvgGradientSpreadMethod.Pad;
-        var svgGradientTransform = firstGradientTransform?.GradientTransform;
-        var svgGradientUnits = firstGradientUnits?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox;
-        var centerXUnit = firstCenterX?.CenterX ?? new SvgUnit(SvgUnitType.Percentage, 50f);
-        var centerYUnit = firstCenterY?.CenterY ?? new SvgUnit(SvgUnitType.Percentage, 50f);
-        var radiusUnit = firstRadius?.Radius ?? new SvgUnit(SvgUnitType.Percentage, 50f);
-        var focalXUnit = firstFocalX?.FocalX ?? centerXUnit;
-        var focalYUnit = firstFocalY?.FocalY ?? centerYUnit;
-
-        var normalizedCenterX = centerXUnit.Normalize(svgGradientUnits);
-        var normalizedCenterY = centerYUnit.Normalize(svgGradientUnits);
-        var normalizedRadius = radiusUnit.Normalize(svgGradientUnits);
-        var normalizedFocalX = focalXUnit.Normalize(svgGradientUnits);
-        var normalizedFocalY = focalYUnit.Normalize(svgGradientUnits);
-
-        var centerX = normalizedCenterX.ToDeviceValue(UnitRenderingType.Horizontal, svgRadialGradientServer, skBounds);
-        var centerY = normalizedCenterY.ToDeviceValue(UnitRenderingType.Vertical, svgRadialGradientServer, skBounds);
-
-        var radius = normalizedRadius.ToDeviceValue(UnitRenderingType.Other, svgRadialGradientServer, skBounds);
-
-        var focalX = normalizedFocalX.ToDeviceValue(UnitRenderingType.Horizontal, svgRadialGradientServer, skBounds);
-        var focalY = normalizedFocalY.ToDeviceValue(UnitRenderingType.Vertical, svgRadialGradientServer, skBounds);
-
-        var skCenter = new SKPoint(centerX, centerY);
-        var skFocal = new SKPoint(focalX, focalY);
-
-        var colors = new List<SKColor>();
-        var colorPos = new List<float>();
-
-        var isLinearRgb = skColorSpace == SKColorSpace.SrgbLinear;
-        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes, isLinearRgb);
-        AdjustStopColorPos(colorPos);
-
-        var shaderTileMode = svgSpreadMethod switch
-        {
-            SvgGradientSpreadMethod.Reflect => SKShaderTileMode.Mirror,
-            SvgGradientSpreadMethod.Repeat => SKShaderTileMode.Repeat,
-            _ => SKShaderTileMode.Clamp,
-        };
-        var skColors = colors.ToArray();
-        float[] skColorPos = colorPos.ToArray();
-
-        if (skColors.Length == 0)
-        {
-            return SKShader.CreateColor(new SKColor(0xFF, 0xFF, 0xFF, 0x00), skColorSpace);
-        }
-        else if (skColors.Length == 1)
-        {
-            return SKShader.CreateColor(skColors[0], skColorSpace);
-        }
-
-        if (radius == 0.0)
-        {
-            return SKShader.CreateColor(
-                skColors.Length > 0 ? skColors[skColors.Length - 1] : new SKColor(0x00, 0x00, 0x00, 0xFF),
-                skColorSpace);
-        }
-
-        var isRadialGradient = skCenter.X == skFocal.X && skCenter.Y == skFocal.Y;
-
-        if (svgGradientUnits == SvgCoordinateUnits.ObjectBoundingBox)
-        {
-            var skBoundingBoxTransform = new SKMatrix
-            {
-                ScaleX = skBounds.Width,
-                SkewY = 0f,
-                SkewX = 0f,
-                ScaleY = skBounds.Height,
-                TransX = skBounds.Left,
-                TransY = skBounds.Top,
-                Persp0 = 0,
-                Persp1 = 0,
-                Persp2 = 1
-            };
-
-            if (svgGradientTransform is { } && svgGradientTransform.Count > 0)
-            {
-                var gradientTransform = TransformsService.ToMatrix(svgGradientTransform);
-                skBoundingBoxTransform = skBoundingBoxTransform.PreConcat(gradientTransform);
-            }
-
-            var skColorsF = ToSkColorF(skColors);
-
-            if (isRadialGradient)
-            {
-                return SKShader.CreateRadialGradient(
-                    skCenter, radius,
-                    skColorsF, skColorSpace, skColorPos,
-                    shaderTileMode,
-                    skBoundingBoxTransform);
-            }
-            else
-            {
-                return SKShader.CreateTwoPointConicalGradient(
-                    skFocal, 0,
-                    skCenter, radius,
-                    skColorsF, skColorSpace, skColorPos,
-                    shaderTileMode,
-                    skBoundingBoxTransform);
-            }
-        }
-        else
-        {
-            if (svgGradientTransform is { } && svgGradientTransform.Count > 0)
-            {
-                var gradientTransform = TransformsService.ToMatrix(svgGradientTransform);
-                var skColorsF = ToSkColorF(skColors);
-                if (isRadialGradient)
-                {
-                    return SKShader.CreateRadialGradient(
-                        skCenter, radius,
-                        skColorsF, skColorSpace, skColorPos,
-                        shaderTileMode,
-                        gradientTransform);
-                }
-                else
-                {
-                    return SKShader.CreateTwoPointConicalGradient(
-                        skFocal, 0,
-                        skCenter, radius,
-                        skColorsF, skColorSpace, skColorPos,
-                        shaderTileMode, gradientTransform);
-                }
-            }
-            else
-            {
-                var skColorsF = ToSkColorF(skColors);
-                if (isRadialGradient)
-                {
-                    return SKShader.CreateRadialGradient(
-                        skCenter, radius,
-                        skColorsF, skColorSpace, skColorPos,
-                        shaderTileMode);
-                }
-                else
-                {
-                    return SKShader.CreateTwoPointConicalGradient(
-                        skFocal, 0,
-                        skCenter, radius,
-                        skColorsF, skColorSpace, skColorPos,
-                        shaderTileMode);
-                }
-            }
-        }
     }
 
     internal static bool IsAntialias(SvgElement svgElement)
@@ -655,18 +95,7 @@ internal static class PaintingService
 
         switch (svgFontWeight)
         {
-            case SvgFontWeight.Inherit:
-                // TODO: Implement SvgFontWeight.Inherit
-                break;
-
-            case SvgFontWeight.Bolder:
-                // TODO: Implement SvgFontWeight.Bolder
-                break;
-
-            case SvgFontWeight.Lighter:
-                // TODO: Implement SvgFontWeight.Lighter
-                break;
-
+            // Inherit, Bolder and Lighter are resolved by ResolveFontWeight before.
             case SvgFontWeight.W100:
                 fontWeight = SKFontStyleWeight.Thin;
                 break;
@@ -711,6 +140,7 @@ internal static class PaintingService
 
     internal static SvgFontWeight ResolveFontWeight(SvgElement svgElement, SvgFontWeight requestedWeight)
     {
+        svgElement = GetDeclaringElement(svgElement, "font-weight", requestedWeight);
         if (requestedWeight == SvgFontWeight.Inherit)
         {
             return GetComputedFontWeight(svgElement.Parent);
@@ -753,6 +183,24 @@ internal static class PaintingService
         return requestedWeight;
     }
 
+    // A relative value is relative to the parent of the element that has it, and what is inherited is the result.
+    //was previously: an element that inherits "bolder" was taken for one that has it, so each level of tspan was
+    // bolder than the one around it
+    private static SvgElement GetDeclaringElement<T>(SvgElement svgElement, string name, T value)
+        where T : struct, Enum
+    {
+        for (var current = svgElement; current is not null; current = current.Parent)
+        {
+            // Vendoring change: SvgElement.Attributes is internal to CodeBrix.SvgParse, see SvgParseInternalsShim.cs.
+            if (SvgParseInternals.GetAttributes(current).TryGetValue(name, out var declared) && declared is T declaredValue)
+            {
+                return declaredValue.Equals(value) ? current : svgElement;
+            }
+        }
+
+        return svgElement;
+    }
+
     private static SvgFontWeight GetComputedFontWeight(SvgElement svgElement)
     {
         if (svgElement is null)
@@ -773,26 +221,48 @@ internal static class PaintingService
         };
     }
 
+    // SVG 1.1, 10.10 and CSS 2: "wider" and "narrower" are one step from the width of the parent.
+    //was previously: "wider", "narrower" and "inherit" gave the normal width
+    internal static SvgFontStretch ResolveFontStretch(SvgElement svgElement, SvgFontStretch requestedStretch)
+    {
+        if (requestedStretch is not (SvgFontStretch.Inherit or SvgFontStretch.Wider or SvgFontStretch.Narrower))
+        {
+            return requestedStretch;
+        }
+
+        var parent = GetDeclaringElement(svgElement, "font-stretch", requestedStretch).Parent;
+        var parentStretch = parent is null ? SvgFontStretch.Normal : ResolveFontStretch(parent, parent.FontStretch);
+        return (requestedStretch, parentStretch) switch
+        {
+            (SvgFontStretch.Wider, SvgFontStretch.UltraCondensed) => SvgFontStretch.ExtraCondensed,
+            (SvgFontStretch.Wider, SvgFontStretch.ExtraCondensed) => SvgFontStretch.Condensed,
+            (SvgFontStretch.Wider, SvgFontStretch.Condensed) => SvgFontStretch.SemiCondensed,
+            (SvgFontStretch.Wider, SvgFontStretch.SemiCondensed) => SvgFontStretch.Normal,
+            (SvgFontStretch.Wider, SvgFontStretch.Normal) => SvgFontStretch.SemiExpanded,
+            (SvgFontStretch.Wider, SvgFontStretch.SemiExpanded) => SvgFontStretch.Expanded,
+            (SvgFontStretch.Wider, SvgFontStretch.Expanded) => SvgFontStretch.ExtraExpanded,
+            (SvgFontStretch.Wider, SvgFontStretch.ExtraExpanded) => SvgFontStretch.UltraExpanded,
+            (SvgFontStretch.Narrower, SvgFontStretch.UltraExpanded) => SvgFontStretch.ExtraExpanded,
+            (SvgFontStretch.Narrower, SvgFontStretch.ExtraExpanded) => SvgFontStretch.Expanded,
+            (SvgFontStretch.Narrower, SvgFontStretch.Expanded) => SvgFontStretch.SemiExpanded,
+            (SvgFontStretch.Narrower, SvgFontStretch.SemiExpanded) => SvgFontStretch.Normal,
+            (SvgFontStretch.Narrower, SvgFontStretch.Normal) => SvgFontStretch.SemiCondensed,
+            (SvgFontStretch.Narrower, SvgFontStretch.SemiCondensed) => SvgFontStretch.Condensed,
+            (SvgFontStretch.Narrower, SvgFontStretch.Condensed) => SvgFontStretch.ExtraCondensed,
+            (SvgFontStretch.Narrower, SvgFontStretch.ExtraCondensed) => SvgFontStretch.UltraCondensed,
+            _ => parentStretch // "inherit", and the two ends of the scale
+        };
+    }
+
     internal static SKFontStyleWidth ToFontStyleWidth(SvgFontStretch svgFontStretch)
     {
         var fontWidth = SKFontStyleWidth.Normal;
 
         switch (svgFontStretch)
         {
-            // TODO: Implement SvgFontStretch.Inherit
-            case SvgFontStretch.Inherit:
-                break;
-
+            // Inherit, Wider and Narrower are resolved by ResolveFontStretch before.
             case SvgFontStretch.Normal:
                 fontWidth = SKFontStyleWidth.Normal;
-                break;
-
-            // TODO: Implement SvgFontStretch.Wider
-            case SvgFontStretch.Wider:
-                break;
-
-            // TODO: Implement SvgFontStretch.Narrower
-            case SvgFontStretch.Narrower:
                 break;
 
             case SvgFontStretch.UltraCondensed:
@@ -841,21 +311,8 @@ internal static class PaintingService
                 return direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
             }
 
-            if (current is SvgTextSpan &&
-                current.TryGetAttribute("writing-mode", out _))
-            {
-                continue;
-            }
-
-            if (current.TryGetAttribute("writing-mode", out var writingMode) &&
-                !string.IsNullOrWhiteSpace(writingMode))
-            {
-                var normalized = writingMode.Trim().ToLowerInvariant();
-                if (normalized is "rl" or "rl-tb")
-                {
-                    return true;
-                }
-            }
+            //was previously: writing-mode "rl" and "rl-tb" gave the text the right-to-left direction too, as SVG 1.1, 10.7.2 has it.
+            // CSS Writing Modes reads both as horizontal text, whose direction is the one of "direction"
         }
 
         return false;
@@ -907,7 +364,7 @@ internal static class PaintingService
     {
         var fontFamily = svgText.FontFamily;
         var fontWeight = ToFontStyleWeight(ResolveFontWeight(svgText, svgText.FontWeight));
-        var fontWidth = ToFontStyleWidth(svgText.FontStretch);
+        var fontWidth = ToFontStyleWidth(ResolveFontStretch(svgText, svgText.FontStretch));
         var fontStyle = ToFontStyleSlant(svgText.FontStyle);
         skPaint.Typeface = SKTypeface.FromFamilyName(fontFamily, fontWeight, fontWidth, fontStyle);
     }
@@ -921,36 +378,7 @@ internal static class PaintingService
         var isVertical = IsVerticalWritingMode(svgText);
         skPaint.TextAlign = ToTextAlign(svgText.TextAnchor, isVertical ? false : IsRightToLeft(svgText));
 
-        if (svgText.TextDecoration.HasFlag(SvgTextDecoration.Underline))
-        {
-            // TODO: Implement SvgTextDecoration.Underline
-        }
-
-        if (svgText.TextDecoration.HasFlag(SvgTextDecoration.Overline))
-        {
-            // TODO: Implement SvgTextDecoration.Overline
-        }
-
-        if (svgText.TextDecoration.HasFlag(SvgTextDecoration.LineThrough))
-        {
-            // TODO: Implement SvgTextDecoration.LineThrough
-        }
-
-        float fontSize;
-        var fontSizeUnit = svgText.FontSize;
-        if (fontSizeUnit == SvgUnit.None || fontSizeUnit == SvgUnit.Empty)
-        {
-            // TODO: Do not use implicit float conversion from SvgUnit.ToDeviceValue
-            // fontSize = new SvgUnit(SvgUnitType.Em, 1.0f);
-            // NOTE: Use default SkPaint Font_Size
-            fontSize = 12f;
-        }
-        else
-        {
-            fontSize = fontSizeUnit.ToDeviceValue(UnitRenderingType.Vertical, svgText, skBounds);
-        }
-
-        skPaint.TextSize = fontSize;
+        skPaint.TextSize = TransformsService.GetFontSize(svgText); //was previously: svgText.FontSize.ToDeviceValue(UnitRenderingType.Vertical, svgText, skBounds)
 
         SetTypeface(svgText, skPaint);
     }

@@ -364,14 +364,14 @@ internal class NoSkiaModel
                     if (tile == null)
                     {
                         //Nothing to tile - the pattern compiled to no content, or no
-                        //converter is wired. The paint falls back to its plain color; this
+                        //converter is wired. The paint draws nothing then (ToDrawingPaint); this
                         //is not reported, because a pattern that reaches the display list
                         //from a document always carries content and a converter.
                         return null;
                     }
 
                     DrawingRect tileRect = ToDrawingRect(pictureShader.Tile);
-                    if (tileRect.Width <= 0 || tileRect.Height <= 0)
+                    if (tileRect.Width <= 0 || tileRect.Height <= 0 || !float.IsFinite(tileRect.Width) || !float.IsFinite(tileRect.Height))
                     {
                         //A tile with no area covers nothing, so there is no tiling to do
                         return null;
@@ -506,6 +506,9 @@ internal class NoSkiaModel
         //Typeface/text properties, dithering, LCD rendering, and filter quality have no
         //counterpart on the managed paint and are dropped (filter quality is honored
         //separately when images are drawn)
+        DrawingShader shader = ToDrawingShader(paint.Shader);
+        //A pattern that gives no shader paints nothing (its plain color would be black)
+        bool isEmptyPattern = shader == null && paint.Shader is PictureShader;
         return new DrawingPaint
         {
             Style = ToDrawingPaintStyle(paint.Style),
@@ -514,8 +517,8 @@ internal class NoSkiaModel
             StrokeCap = ToDrawingStrokeCap(paint.StrokeCap),
             StrokeJoin = ToDrawingStrokeJoin(paint.StrokeJoin),
             StrokeMiter = paint.StrokeMiter,
-            Color = paint.Color is { } color ? ToDrawingColor(color) : DrawingColor.Empty,
-            Shader = ToDrawingShader(paint.Shader),
+            Color = paint.Color is { } color && !isEmptyPattern ? ToDrawingColor(color) : DrawingColor.Empty,
+            Shader = shader,
             ColorFilter = ToDrawingColorFilter(paint.ColorFilter),
             ImageFilter = ToDrawingImageFilter(paint.ImageFilter),
             PathEffect = ToDrawingPathEffect(paint.PathEffect),

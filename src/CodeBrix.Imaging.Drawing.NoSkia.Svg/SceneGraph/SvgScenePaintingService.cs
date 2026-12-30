@@ -175,7 +175,7 @@ internal static class SvgScenePaintingService
                     var shader = CreateLinearGradient(svgLinearGradientServer, skBounds, svgVisualElement, opacity, ignoreAttributes, skColorSpace);
                     if (shader is null)
                     {
-                        return false;
+                        return TryApplyFallbackColor(fallbackServer, opacity, skPaint, ignoreAttributes, skColorSpace);
                     }
 
                     skPaint.Shader = shader;
@@ -198,7 +198,7 @@ internal static class SvgScenePaintingService
                     var shader = CreateTwoPointConicalGradient(svgRadialGradientServer, skBounds, svgVisualElement, opacity, ignoreAttributes, skColorSpace);
                     if (shader is null)
                     {
-                        return false;
+                        return TryApplyFallbackColor(fallbackServer, opacity, skPaint, ignoreAttributes, skColorSpace);
                     }
 
                     skPaint.Shader = shader;
@@ -352,6 +352,21 @@ internal static class SvgScenePaintingService
         }
 
         var phase = strokeDashOffset.ToDeviceValue(UnitRenderingType.Other, svgElement, skBounds);
+
+        // Distances along a path with a pathLength are in the units of that length (SVG 1.1, 8.2).
+        //was previously: pathLength was ignored
+        if (svgElement is SvgPath { PathLength: > 0f } svgPath &&
+            svgPath.PathData?.ToPath(svgPath.FillRule) is { } path &&
+            SvgSceneTextCompiler.EstimatePathLength(path) is var length and > 0f)
+        {
+            var scale = length / svgPath.PathLength;
+            phase *= scale;
+            for (var i = 0; i < intervals.Length; i++)
+            {
+                intervals[i] *= scale;
+            }
+        }
+
         return SKPathEffect.CreateDash(intervals, phase);
     }
 
@@ -477,8 +492,7 @@ internal static class SvgScenePaintingService
         List<float> colorPos,
         SvgVisualElement svgVisualElement,
         float opacity,
-        DrawAttributes ignoreAttributes,
-        bool isLinearRgb)
+        DrawAttributes ignoreAttributes)
     {
         foreach (var svgReferencedGradientServer in svgReferencedGradientServers)
         {
@@ -509,17 +523,48 @@ internal static class SvgScenePaintingService
 
                 var stopOpacity = AdjustSvgOpacity(svgGradientStop.StopOpacity);
                 var stopColor = GetColor(stopColorSvgColorServer, opacity * stopOpacity, ignoreAttributes);
-                if (isLinearRgb)
-                {
-                    stopColor = ToLinear(stopColor);
-                }
-
                 var offset = svgGradientStop.Offset.ToDeviceValue(UnitRenderingType.Horizontal, svgReferencedGradientServer, skBounds);
                 offset /= skBounds.Width;
                 colors.Add(stopColor);
                 colorPos.Add(offset);
             }
         }
+    }
+
+    // color-interpolation="linearRGB" (SVG 1.1, 11.7.1). Skia mixes the colors of a gradient in the color space of the
+    // picture, whatever color space the stops are given in, so the way between two stops is given in steps.
+    //was previously: the stops in a linear color space, which looked like sRGB
+    private static void AddLinearSteps(List<SKColor> colors, List<float> colorPos)
+    {
+        const int Steps = 32;
+        for (var i = colors.Count - 1; i > 0; i--)
+        {
+            var (from, to) = (colors[i - 1], colors[i]);
+            var (fromPos, toPos) = (colorPos[i - 1], colorPos[i]);
+            if (from.Equals(to) || toPos <= fromPos)
+            {
+                continue;
+            }
+
+            for (var step = Steps - 1; step > 0; step--)
+            {
+                // Closer together near the stops, where a dark color changes fast.
+                var t = (1f - MathF.Cos(MathF.PI * step / Steps)) * 0.5f;
+                colors.Insert(i, new SKColor(
+                    MixLinear(from.Red, to.Red, t),
+                    MixLinear(from.Green, to.Green, t),
+                    MixLinear(from.Blue, to.Blue, t),
+                    (byte)Math.Round(from.Alpha + ((to.Alpha - from.Alpha) * t))));
+                colorPos.Insert(i, fromPos + ((toPos - fromPos) * t));
+            }
+        }
+    }
+
+    private static byte MixLinear(byte from, byte to, float t)
+    {
+        var linearFrom = FilterEffectsService.SRGBToLinear(from / 255f);
+        var linearTo = FilterEffectsService.SRGBToLinear(to / 255f);
+        return (byte)Math.Round(FilterEffectsService.LinearToSRGB(linearFrom + ((linearTo - linearFrom) * t)) * 255f);
     }
 
     private static void AdjustStopColorPos(List<float> colorPos)
@@ -614,6 +659,11 @@ internal static class SvgScenePaintingService
 
         var svgSpreadMethod = firstSpreadMethod?.SpreadMethod ?? SvgGradientSpreadMethod.Pad;
         var svgGradientTransform = firstGradientTransform?.GradientTransform;
+        if (svgGradientTransform is { Count: > 0 } && !TransformsService.ToMatrix(svgGradientTransform).TryInvert(out _))
+        {
+            return null; //was previously: painted in black, the colour of a paint without a shader
+        }
+
         var svgGradientUnits = firstGradientUnits?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox;
         var x1Unit = firstX1?.X1 ?? new SvgUnit(SvgUnitType.Percentage, 0f);
         var y1Unit = firstY1?.Y1 ?? new SvgUnit(SvgUnitType.Percentage, 0f);
@@ -625,16 +675,23 @@ internal static class SvgScenePaintingService
         var normalizedX2 = x2Unit.Normalize(svgGradientUnits);
         var normalizedY2 = y2Unit.Normalize(svgGradientUnits);
 
-        var x1 = normalizedX1.ToDeviceValue(UnitRenderingType.Horizontal, svgLinearGradientServer, skBounds);
-        var y1 = normalizedY1.ToDeviceValue(UnitRenderingType.Vertical, svgLinearGradientServer, skBounds);
-        var x2 = normalizedX2.ToDeviceValue(UnitRenderingType.Horizontal, svgLinearGradientServer, skBounds);
-        var y2 = normalizedY2.ToDeviceValue(UnitRenderingType.Vertical, svgLinearGradientServer, skBounds);
+        // Percentages in userSpaceOnUse refer to the viewport of the painted element (SVG 1.1, 13.2.2).
+        //was previously: ToDeviceValue with skBounds, the bounding box of the element
+        var viewport = GetPaintServerViewport(svgGradientUnits, svgVisualElement, skBounds);
+        var x1 = normalizedX1.ToPaintServerValue(UnitRenderingType.Horizontal, svgLinearGradientServer, viewport);
+        var y1 = normalizedY1.ToPaintServerValue(UnitRenderingType.Vertical, svgLinearGradientServer, viewport);
+        var x2 = normalizedX2.ToPaintServerValue(UnitRenderingType.Horizontal, svgLinearGradientServer, viewport);
+        var y2 = normalizedY2.ToPaintServerValue(UnitRenderingType.Vertical, svgLinearGradientServer, viewport);
 
         var colors = new List<SKColor>();
         var colorPos = new List<float>();
-        var isLinearRgb = skColorSpace == SKColorSpace.SrgbLinear;
-        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes, isLinearRgb);
+        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes);
         AdjustStopColorPos(colorPos);
+        if (skColorSpace == SKColorSpace.SrgbLinear)
+        {
+            AddLinearSteps(colors, colorPos);
+            skColorSpace = SKColorSpace.Srgb;
+        }
 
         var shaderTileMode = svgSpreadMethod switch
         {
@@ -683,6 +740,33 @@ internal static class SvgScenePaintingService
         }
 
         return SKShader.CreateLinearGradient(skStart, skEnd, skColorsF, skColorSpace, skColorPos, shaderTileMode);
+    }
+
+    private static SKRect GetPaintServerViewport(SvgCoordinateUnits units, SvgVisualElement svgVisualElement, SKRect skBounds)
+    {
+        return units == SvgCoordinateUnits.UserSpaceOnUse
+            ? TransformsService.GetNearestViewport(svgVisualElement, skBounds)
+            : skBounds;
+    }
+
+    // A focal point outside the circle is moved to where the line to the centre meets the circle
+    // (SVG 1.1, 13.2.3).
+    //was previously: it was used as it is, and Skia draws a cone to one side then
+    private static void MoveFocalPointIntoCircle(float centerX, float centerY, float radius, ref float focalX, ref float focalY)
+    {
+        double dx = focalX - centerX;
+        double dy = focalY - centerY;
+        var distance = Math.Sqrt(dx * dx + dy * dy);
+        if (radius <= 0f || distance <= radius)
+        {
+            return;
+        }
+
+        // A little inside: Skia counts a focal point within 1/4096 of the circle as on it, and paints only
+        // half of the plane then.
+        var factor = radius * 0.999 / distance;
+        focalX = (float)(centerX + dx * factor);
+        focalY = (float)(centerY + dy * factor);
     }
 
     private static SKShader CreateTwoPointConicalGradient(
@@ -754,6 +838,11 @@ internal static class SvgScenePaintingService
 
         var svgSpreadMethod = firstSpreadMethod?.SpreadMethod ?? SvgGradientSpreadMethod.Pad;
         var svgGradientTransform = firstGradientTransform?.GradientTransform;
+        if (svgGradientTransform is { Count: > 0 } && !TransformsService.ToMatrix(svgGradientTransform).TryInvert(out _))
+        {
+            return null; //was previously: painted in black, the colour of a paint without a shader
+        }
+
         var svgGradientUnits = firstGradientUnits?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox;
         var centerXUnit = firstCenterX?.CenterX ?? new SvgUnit(SvgUnitType.Percentage, 50f);
         var centerYUnit = firstCenterY?.CenterY ?? new SvgUnit(SvgUnitType.Percentage, 50f);
@@ -761,17 +850,24 @@ internal static class SvgScenePaintingService
         var focalXUnit = firstFocalX?.FocalX ?? centerXUnit;
         var focalYUnit = firstFocalY?.FocalY ?? centerYUnit;
 
-        var centerX = centerXUnit.Normalize(svgGradientUnits).ToDeviceValue(UnitRenderingType.Horizontal, svgRadialGradientServer, skBounds);
-        var centerY = centerYUnit.Normalize(svgGradientUnits).ToDeviceValue(UnitRenderingType.Vertical, svgRadialGradientServer, skBounds);
-        var radius = radiusUnit.Normalize(svgGradientUnits).ToDeviceValue(UnitRenderingType.Other, svgRadialGradientServer, skBounds);
-        var focalX = focalXUnit.Normalize(svgGradientUnits).ToDeviceValue(UnitRenderingType.Horizontal, svgRadialGradientServer, skBounds);
-        var focalY = focalYUnit.Normalize(svgGradientUnits).ToDeviceValue(UnitRenderingType.Vertical, svgRadialGradientServer, skBounds);
+        //was previously: ToDeviceValue with skBounds, the bounding box of the element
+        var viewport = GetPaintServerViewport(svgGradientUnits, svgVisualElement, skBounds);
+        var centerX = centerXUnit.Normalize(svgGradientUnits).ToPaintServerValue(UnitRenderingType.Horizontal, svgRadialGradientServer, viewport);
+        var centerY = centerYUnit.Normalize(svgGradientUnits).ToPaintServerValue(UnitRenderingType.Vertical, svgRadialGradientServer, viewport);
+        var radius = radiusUnit.Normalize(svgGradientUnits).ToPaintServerValue(UnitRenderingType.Other, svgRadialGradientServer, viewport);
+        var focalX = focalXUnit.Normalize(svgGradientUnits).ToPaintServerValue(UnitRenderingType.Horizontal, svgRadialGradientServer, viewport);
+        var focalY = focalYUnit.Normalize(svgGradientUnits).ToPaintServerValue(UnitRenderingType.Vertical, svgRadialGradientServer, viewport);
+        MoveFocalPointIntoCircle(centerX, centerY, radius, ref focalX, ref focalY);
 
         var colors = new List<SKColor>();
         var colorPos = new List<float>();
-        var isLinearRgb = skColorSpace == SKColorSpace.SrgbLinear;
-        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes, isLinearRgb);
+        GetStops(svgReferencedGradientServers, skBounds, colors, colorPos, svgVisualElement, opacity, ignoreAttributes);
         AdjustStopColorPos(colorPos);
+        if (skColorSpace == SKColorSpace.SrgbLinear)
+        {
+            AddLinearSteps(colors, colorPos);
+            skColorSpace = SKColorSpace.Srgb;
+        }
 
         var shaderTileMode = svgSpreadMethod switch
         {
@@ -790,7 +886,7 @@ internal static class SvgScenePaintingService
             return SKShader.CreateColor(colors[0], skColorSpace);
         }
 
-        if (radius == 0f)
+        if (radius <= 0f) //was previously: radius == 0f; Skia makes no gradient with a negative radius
         {
             return SKShader.CreateColor(colors[colors.Count - 1], skColorSpace);
         }
@@ -872,17 +968,22 @@ internal static class SvgScenePaintingService
         DrawAttributes ignoreAttributes)
     {
         if (!SvgPatternPaintStateResolver.TryCreate(svgPatternServer, svgVisualElement, skBounds, out var patternState) ||
-            patternState is null)
+            patternState is null ||
+            !patternState.ShaderMatrix.TryInvert(out _))
         {
+            // Nothing can be drawn through a matrix without an inverse (CSS Transforms 1, 13); the paint is its
+            // fallback colour or none.
+            //was previously: a patternTransform that cannot be inverted threw
             return null;
         }
+
         var patternScene = SvgSceneCompiler.CompileTemporaryChildrenScene(
-            patternState.ContentSource,
+            svgPatternServer, //was previously: patternState.ContentSource; opacity, clip-path, mask and filter are not inherited through xlink:href
             patternState.Children,
             patternState.PictureViewport,
             patternState.PictureViewport,
             patternState.PictureTransform,
-            opacity,
+            ignoreAttributes.HasFlag(DrawAttributes.Opacity) ? opacity : opacity * AdjustSvgOpacity(svgPatternServer.Opacity),
             assetLoader,
             ignoreAttributes);
         if (patternScene is null)

@@ -285,7 +285,7 @@ internal sealed class NoSkiaImageFilterFactory : INoSkiaImageFilterFactory
                         if (layerOffset != Vector2.Zero) { canvas.Translate(layerOffset.X, layerOffset.Y); }
                         canvas.Scale(deviceScale);
                         canvas.DrawBitmap(decoded, Model.ToDrawingRect(image.Src), Model.ToDrawingRect(image.Dst),
-                            new DrawingSamplingOptions(DrawingFilterMode.Linear));
+                            Model.ToDrawingSamplingOptions(image.FilterQuality));
                     }
                 }
                 return Crop(output, filter, deviceScale, layerOffset);

@@ -265,15 +265,7 @@ internal static class SvgPartRenderer
                 Render(node.Children[i], canvas, local, trim, true);
             }
 
-            if (node.MaskNode is { } maskNode && node.MaskDstIn is { } maskDstIn && mask)
-            {
-                canvas.SaveLayer(maskDstIn);
-                _coverage++;
-                Render(maskNode, canvas, local, null, true);
-                _coverage--;
-                canvas.Restore();
-            }
-
+            //The mask applies to what filter and opacity made of the element: their layers end first
             if (filtered)
             {
                 canvas.Restore();
@@ -281,6 +273,15 @@ internal static class SvgPartRenderer
 
             if (node.Opacity is not null)
             {
+                canvas.Restore();
+            }
+
+            if (node.MaskNode is { } maskNode && node.MaskDstIn is { } maskDstIn && mask)
+            {
+                canvas.SaveLayer(maskDstIn);
+                _coverage++;
+                Render(maskNode, canvas, local, null, true);
+                _coverage--;
                 canvas.Restore();
             }
 

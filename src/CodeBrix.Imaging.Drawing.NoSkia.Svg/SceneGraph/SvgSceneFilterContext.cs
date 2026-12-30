@@ -54,7 +54,7 @@ internal sealed class SvgSceneFilterContext
         TableValues = new SvgNumberCollection()
     };
 
-    private readonly SvgVisualElement _svgVisualElement;
+    private readonly SvgElement _svgVisualElement;
     private readonly SKRect _skBounds;
     private readonly SKRect _skViewport;
     private readonly SvgSceneDocument _sceneDocument;
@@ -76,7 +76,7 @@ internal sealed class SvgSceneFilterContext
 
     public SKPaint FilterPaint { get; private set; }
 
-    public SvgSceneFilterContext(SvgSceneDocument sceneDocument, SvgVisualElement svgVisualElement, SKRect skBounds, SKRect skViewport, ISvgSceneFilterSource filterSource, ISvgAssetLoader assetLoader, HashSet<Uri> references)
+    public SvgSceneFilterContext(SvgSceneDocument sceneDocument, SvgElement svgVisualElement, SKRect skBounds, SKRect skViewport, ISvgSceneFilterSource filterSource, ISvgAssetLoader assetLoader, HashSet<Uri> references)
     {
         _sceneDocument = sceneDocument;
         _svgVisualElement = svgVisualElement;
@@ -95,7 +95,7 @@ internal sealed class SvgSceneFilterContext
 
     private bool Initialize()
     {
-        var filter = _svgVisualElement.Filter;
+        var filter = SvgService.GetFilterUri(_svgVisualElement);
         if (filter is null || FilterEffectsService.IsNone(filter))
         {
             IsValid = true;
@@ -192,56 +192,48 @@ internal sealed class SvgSceneFilterContext
 
             var primitiveContext = new SvgSceneFilterPrimitiveContext(svgFilterPrimitive);
 
-            if (SvgService.TryGetAttribute(svgFilterPrimitive, "x", out var xChildString))
+            if (SvgService.TryGetAttribute(svgFilterPrimitive, "x", out var xChildString) &&
+                SvgService.TryParseUnit(xChildString, out var x))
             {
+                //was previously: new SvgUnitConverter().ConvertFromString(xChildString), which threw for an invalid value
                 primitiveContext.IsXValid = true;
-
-                if (new SvgUnitConverter().ConvertFromString(xChildString) is SvgUnit x)
-                {
-                    primitiveContext.X = x;
-                }
+                primitiveContext.X = x;
             }
             else
             {
                 primitiveContext.X = new SvgUnit(SvgUnitType.Percentage, 0);
             }
 
-            if (SvgService.TryGetAttribute(svgFilterPrimitive, "y", out var yChildString))
+            if (SvgService.TryGetAttribute(svgFilterPrimitive, "y", out var yChildString) &&
+                SvgService.TryParseUnit(yChildString, out var y))
             {
+                //was previously: new SvgUnitConverter().ConvertFromString(yChildString), which threw for an invalid value
                 primitiveContext.IsYValid = true;
-
-                if (new SvgUnitConverter().ConvertFromString(yChildString) is SvgUnit y)
-                {
-                    primitiveContext.Y = y;
-                }
+                primitiveContext.Y = y;
             }
             else
             {
                 primitiveContext.Y = new SvgUnit(SvgUnitType.Percentage, 0);
             }
 
-            if (SvgService.TryGetAttribute(svgFilterPrimitive, "width", out var widthChildString))
+            if (SvgService.TryGetAttribute(svgFilterPrimitive, "width", out var widthChildString) &&
+                SvgService.TryParseUnit(widthChildString, out var width))
             {
+                //was previously: new SvgUnitConverter().ConvertFromString(widthChildString), which threw for an invalid value
                 primitiveContext.IsWidthValid = true;
-
-                if (new SvgUnitConverter().ConvertFromString(widthChildString) is SvgUnit width)
-                {
-                    primitiveContext.Width = width;
-                }
+                primitiveContext.Width = width;
             }
             else
             {
                 primitiveContext.Width = new SvgUnit(SvgUnitType.Percentage, 100);
             }
 
-            if (SvgService.TryGetAttribute(svgFilterPrimitive, "height", out var heightChildString))
+            if (SvgService.TryGetAttribute(svgFilterPrimitive, "height", out var heightChildString) &&
+                SvgService.TryParseUnit(heightChildString, out var height))
             {
+                //was previously: new SvgUnitConverter().ConvertFromString(heightChildString), which threw for an invalid value
                 primitiveContext.IsHeightValid = true;
-
-                if (new SvgUnitConverter().ConvertFromString(heightChildString) is SvgUnit height)
-                {
-                    primitiveContext.Height = height;
-                }
+                primitiveContext.Height = height;
             }
             else
             {
@@ -286,14 +278,29 @@ internal sealed class SvgSceneFilterContext
         }
 
         var i = 0;
+        var isLastInError = false;
 
         foreach (var primitive in _primitives)
         {
             CreateFilterPrimitiveFilter(primitive, i == 0);
+
+            // A primitive in error gives transparent black, which the next one reads like any other
+            // result (Filter Effects 1, 9). Without it the next primitive got no input at all, and
+            // Skia reads the unfiltered element for a missing input.
+            //was previously: the result stayed null
+            isLastInError = _lastResult is null;
+            if (isLastInError)
+            {
+                var transparentBlack = GetTransparentBlackImage();
+                _lastResult = GetFilterResult(primitive.FilterPrimitive, transparentBlack, SvgColorInterpolation.SRGB);
+                _regions[transparentBlack] = _skFilterRegion;
+            }
+
             i++;
         }
 
-        if (_lastResult is { })
+        // An error in the last primitive leaves nothing to draw, and nothing to point at.
+        if (_lastResult is { } && !isLastInError)
         {
             var filter = _lastResult.Filter;
             if (_lastResult.ColorSpace != SvgColorInterpolation.SRGB)
@@ -608,7 +615,17 @@ internal sealed class SvgSceneFilterContext
                     }
 
                     var skFilterPrimitiveRegion = GetFilterPrimitiveRegion(primitiveContext, null);
-                    var tileBounds = _regions[inputFilterResult.Filter];
+                    // The filter region cuts every intermediate picture (SVG 1.1, 15.7.3): of an input
+                    // that lies outside there is nothing to repeat.
+                    //was previously: the whole region of the input was repeated
+                    var tileBounds = _skFilterRegion;
+                    if (_regions.TryGetValue(inputFilterResult.Filter, out var inputRegion) &&
+                        !TryIntersect(inputRegion, _skFilterRegion, out tileBounds))
+                    {
+                        _lastResult = null;
+                        break;
+                    }
+
                     var cropBounds = skFilterPrimitiveRegion;
                     var skCropRect = cropBounds;
                     var input = inputFilterResult.Filter;
@@ -755,9 +772,13 @@ internal sealed class SvgSceneFilterContext
 
     private SvgSceneFilterResult GetInputFilter(string inputKey, SvgColorInterpolation dstColorSpace, SKRect cullRect, bool isFirst)
     {
-        if (string.IsNullOrWhiteSpace(inputKey))
+        // Without a value, and with a name no earlier primitive has as its result, a primitive reads the
+        // result before it, the first one the source graphic (SVG 1.1, 15.7.2).
+        //was previously: only isFirst was looked at, so the second input of a first primitive was
+        // missing, and an unknown name gave no input
+        if (string.IsNullOrWhiteSpace(inputKey) || !IsKnownInput(inputKey))
         {
-            if (!isFirst)
+            if (!isFirst && _lastResult is { })
             {
                 return _lastResult;
             }
@@ -887,13 +908,9 @@ internal sealed class SvgSceneFilterContext
                     var skPicture = _filterSource.FillPaint(cullRect);
                     if (skPicture is { })
                     {
-                        var paintGraphic = GetGraphic(skPicture, cullRect);
-                        var sourceAlpha = GetInputFilter(SourceAlpha, SvgColorInterpolation.SRGB, cullRect, false);
-                        var skImageFilter = paintGraphic;
-                        if (paintGraphic is { } && sourceAlpha?.Filter is { } sourceAlphaFilter)
-                        {
-                            skImageFilter = SKImageFilter.CreateBlendMode(SKBlendMode.SrcOver, sourceAlphaFilter, paintGraphic, cullRect);
-                        }
+                        // The paint covers the whole region (SVG 1.1, 15.7.2: conceptually infinite extent).
+                        //was previously: the shape in this paint, over the alpha of the source graphic
+                        var skImageFilter = GetGraphic(skPicture, cullRect);
                         if (skImageFilter is { })
                         {
                             var srcColorSpace = SvgColorInterpolation.SRGB;
@@ -909,13 +926,9 @@ internal sealed class SvgSceneFilterContext
                     var skPicture = _filterSource.StrokePaint(cullRect);
                     if (skPicture is { })
                     {
-                        var paintGraphic = GetGraphic(skPicture, cullRect);
-                        var sourceAlpha = GetInputFilter(SourceAlpha, SvgColorInterpolation.SRGB, cullRect, false);
-                        var skImageFilter = paintGraphic;
-                        if (paintGraphic is { } && sourceAlpha?.Filter is { } sourceAlphaFilter)
-                        {
-                            skImageFilter = SKImageFilter.CreateBlendMode(SKBlendMode.SrcOver, sourceAlphaFilter, paintGraphic, cullRect);
-                        }
+                        // The paint covers the whole region (SVG 1.1, 15.7.2: conceptually infinite extent).
+                        //was previously: the shape in this paint, over the alpha of the source graphic
+                        var skImageFilter = GetGraphic(skPicture, cullRect);
                         if (skImageFilter is { })
                         {
                             var srcColorSpace = SvgColorInterpolation.SRGB;
@@ -946,9 +959,9 @@ internal sealed class SvgSceneFilterContext
         return default;
     }
 
-    private List<SvgFilter> GetLinkedFilter(SvgVisualElement svgVisualElement, HashSet<Uri> uris)
+    private List<SvgFilter> GetLinkedFilter(SvgElement svgVisualElement, HashSet<Uri> uris)
     {
-        var currentFilter = SvgService.GetReference<SvgFilter>(svgVisualElement, svgVisualElement.Filter);
+        var currentFilter = SvgService.GetReference<SvgFilter>(svgVisualElement, SvgService.GetFilterUri(svgVisualElement));
         if (currentFilter is null)
         {
             return default;
@@ -996,6 +1009,22 @@ internal sealed class SvgSceneFilterContext
         }
 
         return null;
+    }
+
+    private static bool TryIntersect(SKRect a, SKRect b, out SKRect intersection)
+    {
+        var left = Math.Max(a.Left, b.Left);
+        var top = Math.Max(a.Top, b.Top);
+        var right = Math.Min(a.Right, b.Right);
+        var bottom = Math.Min(a.Bottom, b.Bottom);
+        intersection = new SKRect(left, top, right, bottom);
+        return right > left && bottom > top;
+    }
+
+    private bool IsKnownInput(string inputKey)
+    {
+        return _results.ContainsKey(inputKey) ||
+               inputKey is SourceGraphic or SourceAlpha or BackgroundImage or BackgroundAlpha or FillPaint or StrokePaint;
     }
 
     private static bool IsStandardInput(SvgSceneFilterResult filterResult)
@@ -1093,7 +1122,7 @@ internal sealed class SvgSceneFilterContext
         {
             case SvgColorMatrixType.HueRotate:
                 {
-                    var value = string.IsNullOrEmpty(SvgColorMatrix.Values) ? 0 : float.Parse(SvgColorMatrix.Values, NumberStyles.Any, CultureInfo.InvariantCulture);
+                    var value = GetColorMatrixValue(SvgColorMatrix, 0f); //was previously: float.Parse, which threw for an invalid value
                     var hue = (float)SvgService.DegreeToRadian(value);
                     var cosHue = Math.Cos(hue);
                     var sinHue = Math.Sin(hue);
@@ -1127,7 +1156,7 @@ internal sealed class SvgSceneFilterContext
 
             case SvgColorMatrixType.Saturate:
                 {
-                    var value = string.IsNullOrEmpty(SvgColorMatrix.Values) ? 1 : float.Parse(SvgColorMatrix.Values, NumberStyles.Any, CultureInfo.InvariantCulture);
+                    var value = GetColorMatrixValue(SvgColorMatrix, 1f); //was previously: float.Parse, which threw for an invalid value
                     float[] matrix = {
                         (float)(0.213+0.787*value), (float)(0.715-0.715*value), (float)(0.072-0.072*value), 0, 0,
                         (float)(0.213-0.213*value), (float)(0.715+0.285*value), (float)(0.072-0.072*value), 0, 0,
@@ -1149,19 +1178,17 @@ internal sealed class SvgSceneFilterContext
                     else
                     {
                         var parts = SvgColorMatrix.Values.Split(s_colorMatrixSplitChars, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length == 20)
+                        matrix = new float[20];
+                        var isValid = parts.Length == 20;
+                        for (var i = 0; i < 20 && isValid; i++)
                         {
-                            matrix = new float[20];
-                            for (var i = 0; i < 20; i++)
-                            {
-                                matrix[i] = float.Parse(parts[i], NumberStyles.Any, CultureInfo.InvariantCulture);
-                            }
-                            matrix[4] *= 255f;
-                            matrix[9] *= 255f;
-                            matrix[14] *= 255f;
-                            matrix[19] *= 255f;
+                            isValid = float.TryParse(parts[i], NumberStyles.Any, CultureInfo.InvariantCulture, out matrix[i]);
                         }
-                        else
+
+                        // Skia takes the fifth column from 0 to 1, as SVG does.
+                        //was previously: matrix[4], [9], [14] and [19] were multiplied by 255, and
+                        // float.Parse threw for an invalid value
+                        if (!isValid)
                         {
                             matrix = CreateIdentityColorMatrixArray();
                         }
@@ -1172,6 +1199,13 @@ internal sealed class SvgSceneFilterContext
         }
 
         return SKImageFilter.CreateColorFilter(skColorFilter, input, cropRect);
+    }
+
+    private static float GetColorMatrixValue(SvgColorMatrix svgColorMatrix, float defaultValue)
+    {
+        return float.TryParse(svgColorMatrix.Values, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : defaultValue;
     }
 
     private void Identity(byte[] values, SvgComponentTransferFunction transferFunction)
@@ -1381,14 +1415,18 @@ internal sealed class SvgSceneFilterContext
         var divisor = svgConvolveMatrix.Divisor;
         if (divisor == 0f)
         {
+            // The sum counts as zero when only the rounding of its parts is left of it.
+            //was previously: divisor += value and divisor == 0f; eight times 0.1 and -0.8 gave a
+            // tiny divisor instead of 1
+            var sum = 0.0;
+            var size = 0.0;
             foreach (var value in kernel)
             {
-                divisor += value;
+                sum += value;
+                size += Math.Abs(value);
             }
-            if (divisor == 0f)
-            {
-                divisor = 1f;
-            }
+
+            divisor = Math.Abs(sum) <= size * 1e-6 ? 1f : (float)sum;
         }
 
         var gain = 1f / divisor;
@@ -1403,8 +1441,13 @@ internal sealed class SvgSceneFilterContext
         {
             targetY = (int)Math.Floor(orderY / 2f);
         }
-        targetX = Math.Max(0, Math.Min(targetX, (int)orderX - 1));
-        targetY = Math.Max(0, Math.Min(targetY, (int)orderY - 1));
+        // A target outside the kernel is an error (SVG 1.1, 15.13): the primitive gives nothing.
+        //was previously: the target was moved into the kernel
+        if (targetX < 0 || targetX >= kernelSize.Width || targetY < 0 || targetY >= kernelSize.Height)
+        {
+            return default;
+        }
+
         var kernelOffset = new SKPointI(targetX, targetY);
         var tileMode = svgConvolveMatrix.EdgeMode switch
         {
@@ -1422,7 +1465,7 @@ internal sealed class SvgSceneFilterContext
     // The lighting colour in the colour space the primitive works in. Like flood-color (whose
     // result is tagged sRGB and converted with the other inputs), lighting-color is an sRGB value;
     // a primitive working in linearRGB receives its inputs converted, so the light must be too.
-    private static SKColor? GetLightingColor(SvgVisualElement svgVisualElement, SvgPaintServer lightingColor, SvgColorInterpolation colorInterpolationFilters)
+    private static SKColor? GetLightingColor(SvgElement svgVisualElement, SvgPaintServer lightingColor, SvgColorInterpolation colorInterpolationFilters)
     {
         var color = PaintingService.GetColor(svgVisualElement, lightingColor);
         if (color is null || colorInterpolationFilters != SvgColorInterpolation.LinearRGB)
@@ -1481,6 +1524,14 @@ internal sealed class SvgSceneFilterContext
         };
     }
 
+    // SVG limits the specularExponent of feSpecularLighting to 1..128, that of feSpotLight not. A
+    // negative one would make the light brighter away from its axis; it counts as not specified.
+    private static float GetSpotLightExponent(SvgSpotLight svgSpotLight)
+    {
+        var specularExponent = svgSpotLight.SpecularExponent;
+        return specularExponent >= 0f && !float.IsInfinity(specularExponent) ? specularExponent : 1f;
+    }
+
     private SKPoint3 GetDirection(SvgDistantLight svgDistantLight)
     {
         var azimuth = svgDistantLight.Azimuth;
@@ -1504,7 +1555,7 @@ internal sealed class SvgSceneFilterContext
         return new SKPoint3(x, y, z);
     }
 
-    private SKImageFilter CreateDiffuseLighting(SvgDiffuseLighting svgDiffuseLighting, SvgVisualElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
+    private SKImageFilter CreateDiffuseLighting(SvgDiffuseLighting svgDiffuseLighting, SvgElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
     {
         var lightColor = GetLightingColor(svgVisualElement, svgDiffuseLighting.LightingColor, colorInterpolationFilters); //was previously: PaintingService.GetColor(svgVisualElement, svgDiffuseLighting.LightingColor)
         if (lightColor is null)
@@ -1537,15 +1588,7 @@ internal sealed class SvgSceneFilterContext
                 {
                     var location = GetPoint3(svgSpotLight.X, svgSpotLight.Y, svgSpotLight.Z);
                     var target = GetPoint3(svgSpotLight.PointsAtX, svgSpotLight.PointsAtY, svgSpotLight.PointsAtZ);
-                    var specularExponentSpotLight = svgSpotLight.SpecularExponent;
-                    if (specularExponentSpotLight < 1f)
-                    {
-                        specularExponentSpotLight = 1f;
-                    }
-                    else if (specularExponentSpotLight > 128f)
-                    {
-                        specularExponentSpotLight = 128f;
-                    }
+                    var specularExponentSpotLight = GetSpotLightExponent(svgSpotLight); //was previously: limited to 1..128, the range of feSpecularLighting
                     var limitingConeAngle = svgSpotLight.LimitingConeAngle;
                     if (float.IsNaN(limitingConeAngle) || limitingConeAngle > 90f || limitingConeAngle < -90f)
                     {
@@ -1583,7 +1626,7 @@ internal sealed class SvgSceneFilterContext
         return SKImageFilter.CreateDisplacementMapEffect(xChannelSelector, yChannelSelector, scale, displacement, input, cropRect);
     }
 
-    private SKImageFilter CreateFlood(SvgFlood svgFlood, SvgVisualElement svgVisualElement, SKImageFilter input = default, SKRect? cropRect = default)
+    private SKImageFilter CreateFlood(SvgFlood svgFlood, SvgElement svgVisualElement, SKImageFilter input = default, SKRect? cropRect = default)
     {
         var floodColor = PaintingService.GetColor(svgVisualElement, svgFlood.FloodColor);
         if (floodColor is null)
@@ -1616,9 +1659,13 @@ internal sealed class SvgSceneFilterContext
             sigmaY *= value;
         }
 
-        if (sigmaX < 0f && sigmaY < 0f)
+        // A negative value switches the primitive off, the input passes unchanged (Filter Effects 1, 9.14).
+        //was previously: two negative values gave no result, a single one went on to Skia, which
+        // makes no filter from it
+        if (sigmaX < 0f || sigmaY < 0f)
         {
-            return default;
+            sigmaX = 0f;
+            sigmaY = 0f;
         }
 
         return SKImageFilter.CreateBlur(sigmaX, sigmaY, input, cropRect);
@@ -1626,7 +1673,13 @@ internal sealed class SvgSceneFilterContext
 
     private SKImageFilter CreateImage(CodeBrix.SvgParse.FilterEffects.SvgImage svgImage, ISvgAssetLoader assetLoader, HashSet<Uri> references, SKRect skFilterPrimitiveRegion, SKRect? cropRect = default)
     {
-        var imageUri = SvgService.GetImageUri(svgImage.Href, svgImage);
+        // Without a link there is no picture; the result is transparent black.
+        //was previously: a missing xlink:href threw
+        if (!SvgService.TryGetImageUri(svgImage.Href, svgImage, out var imageUri))
+        {
+            return default;
+        }
+
         if (TryCreateLocalFragmentImage(svgImage, imageUri, assetLoader, skFilterPrimitiveRegion, out var localFragmentImageFilter))
         {
             return localFragmentImageFilter;
@@ -1657,20 +1710,25 @@ internal sealed class SvgSceneFilterContext
 
         if (svgDocument is { })
         {
-            var skSize = SvgService.GetDimensions(svgDocument, skFilterPrimitiveRegion);
+            var skSize = SvgService.GetDimensions(svgDocument, SKRect.Create(0f, 0f, destClip.Width, destClip.Height)); //was previously: GetDimensions(svgDocument, skFilterPrimitiveRegion), which added the region's place to its size
             srcRect = SKRect.Create(0f, 0f, skSize.Width, skSize.Height);
+            if (srcRect.IsEmpty)
+            {
+                return default;
+            }
         }
 
         var destRect = TransformsService.CalculateRect(svgImage.AspectRatio, srcRect, destClip);
 
         if (skImage is { })
         {
-            return SKImageFilter.CreateImage(skImage, srcRect, destRect, SKFilterQuality.High);
+            return SKImageFilter.CreateImage(skImage, srcRect, destRect, SvgService.GetImageFilterQuality(svgImage));
         }
 
         if (svgDocument is { })
         {
-            if (!SvgSceneCompiler.TryCompile(svgDocument, destRect, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
+            var rootViewport = SvgService.GetRootCompilationViewport(svgDocument, SKRect.Create(0f, 0f, destClip.Width, destClip.Height), srcRect);
+            if (!SvgSceneCompiler.TryCompileInLoad(svgDocument, srcRect, rootViewport, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
                 sceneDocument is null)
             {
                 return default;
@@ -1682,7 +1740,15 @@ internal sealed class SvgSceneFilterContext
                 return default;
             }
 
-            return SKImageFilter.CreatePicture(skPicture, destRect);
+            // The picture of the document starts at (0, 0) and has the document's size: it is moved and
+            // scaled to its place.
+            //was previously: SKImageFilter.CreatePicture(skPicture, destRect), which only cut it there
+            var recorder = new SKPictureRecorder();
+            var canvas = recorder.BeginRecording(destRect);
+            canvas.SetMatrix(SKMatrix.CreateTranslation(destRect.Left, destRect.Top)
+                .PreConcat(SKMatrix.CreateScale(destRect.Width / srcRect.Width, destRect.Height / srcRect.Height)));
+            canvas.DrawPicture(skPicture);
+            return SKImageFilter.CreatePicture(recorder.EndRecording(), TryIntersect(destRect, destClip, out var visible) ? visible : destRect);
         }
 
         return default;
@@ -1733,7 +1799,7 @@ internal sealed class SvgSceneFilterContext
         s_localFragmentImageDepth++;
         try
         {
-            if (!SvgSceneCompiler.TryCompile(fragmentDocument, cullRect, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
+            if (!SvgSceneCompiler.TryCompileInLoad(fragmentDocument, cullRect, assetLoader, _sceneDocument.IgnoreAttributes, out var sceneDocument) ||
                 sceneDocument is null)
             {
                 return true;
@@ -1766,6 +1832,8 @@ internal sealed class SvgSceneFilterContext
         {
             return false;
         }
+
+        SvgExternalResources.Share(svgImage.OwnerDocument, documentClone);
 
         var referenceId = svgImage.Href.Trim();
 
@@ -1874,7 +1942,7 @@ internal sealed class SvgSceneFilterContext
         return SKImageFilter.CreateOffset(dx, dy, input, cropRect);
     }
 
-    private SKImageFilter CreateSpecularLighting(SvgSpecularLighting svgSpecularLighting, SvgVisualElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
+    private SKImageFilter CreateSpecularLighting(SvgSpecularLighting svgSpecularLighting, SvgElement svgVisualElement, SvgColorInterpolation colorInterpolationFilters, SKImageFilter input = default, SKRect? cropRect = default)
     {
         var lightColor = GetLightingColor(svgVisualElement, svgSpecularLighting.LightingColor, colorInterpolationFilters); //was previously: PaintingService.GetColor(svgVisualElement, svgSpecularLighting.LightingColor)
         if (lightColor is null)
@@ -1915,15 +1983,7 @@ internal sealed class SvgSceneFilterContext
                 {
                     var location = GetPoint3(svgSpotLight.X, svgSpotLight.Y, svgSpotLight.Z);
                     var target = GetPoint3(svgSpotLight.PointsAtX, svgSpotLight.PointsAtY, svgSpotLight.PointsAtZ);
-                    var specularExponentSpotLight = svgSpotLight.SpecularExponent;
-                    if (specularExponentSpotLight < 1f)
-                    {
-                        specularExponentSpotLight = 1f;
-                    }
-                    else if (specularExponentSpotLight > 128f)
-                    {
-                        specularExponentSpotLight = 128f;
-                    }
+                    var specularExponentSpotLight = GetSpotLightExponent(svgSpotLight); //was previously: limited to 1..128, the range of feSpecularLighting
                     var limitingConeAngle = svgSpotLight.LimitingConeAngle;
                     if (float.IsNaN(limitingConeAngle) || limitingConeAngle > 90f || limitingConeAngle < -90f)
                     {

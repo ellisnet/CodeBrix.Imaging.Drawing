@@ -67,8 +67,10 @@ internal static class PathingService
                     }
                 case QuadToPathCommand quadToPathCommand:
                     {
+                        //was previously: two points of the type Bezier, whose readers count in threes
                         var point1 = new SKPoint(quadToPathCommand.X0, quadToPathCommand.Y0);
                         var point2 = new SKPoint(quadToPathCommand.X1, quadToPathCommand.Y1);
+                        pathTypes.Add((point1, (byte)PathPointType.Bezier));
                         pathTypes.Add((point1, (byte)PathPointType.Bezier));
                         pathTypes.Add((point2, (byte)PathPointType.Bezier));
                         lastPoint = (point2, (byte)PathPointType.Bezier);
@@ -76,7 +78,13 @@ internal static class PathingService
                     }
                 case ArcToPathCommand arcToPathCommand:
                     {
+                        // A marker needs the directions at both ends of the arc: two control points on
+                        // its tangents, as a curve has them.
+                        //was previously: only the end point, so the direction was that of the chord
                         var point1 = new SKPoint(arcToPathCommand.X, arcToPathCommand.Y);
+                        GetArcControlPoints(lastPoint.Point, arcToPathCommand, out var control1, out var control2);
+                        pathTypes.Add((control1, (byte)PathPointType.Bezier));
+                        pathTypes.Add((control2, (byte)PathPointType.Bezier));
                         pathTypes.Add((point1, (byte)PathPointType.Bezier));
                         lastPoint = (point1, (byte)PathPointType.Bezier);
                         break;
@@ -117,6 +125,21 @@ internal static class PathingService
         }
 
         return pathTypes;
+    }
+
+    private static void GetArcControlPoints(SKPoint start, ArcToPathCommand arc, out SKPoint control1, out SKPoint control2)
+    {
+        var end = new SKPoint(arc.X, arc.Y);
+        if (!SvgSceneTextCompiler.TryGetArcTangents(start, end, arc, out var startTangent, out var endTangent))
+        {
+            // Without a radius an arc is a straight line (SVG 1.1, F.6.2).
+            control1 = end;
+            control2 = start;
+            return;
+        }
+
+        control1 = new SKPoint(start.X + startTangent.X, start.Y + startTangent.Y);
+        control2 = new SKPoint(end.X - endTangent.X, end.Y - endTangent.Y);
     }
 
     internal static SvgPointF Reflect(SvgPointF point, SvgPointF mirror)

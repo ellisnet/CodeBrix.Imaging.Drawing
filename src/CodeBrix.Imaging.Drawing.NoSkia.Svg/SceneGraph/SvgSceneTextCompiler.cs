@@ -14,6 +14,9 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg; //Was previously: namespace Svg.S
 internal static class SvgSceneTextCompiler
 {
     private static readonly Regex s_multipleSpaces = new(@" {2,}", RegexOptions.Compiled);
+
+    // The white space of XML; a no-break space is a letter.
+    private static readonly char[] s_whitespace = { ' ', '\t', '\r', '\n' };
     private static readonly Regex s_numberPrefix = new(@"^[+-]?(?:(?:\d+\.\d*)|(?:\d+)|(?:\.\d+))(?:[eE][+-]?\d+)?", RegexOptions.Compiled);
     private const int MaxEllipseSteps = 128;
     private const float FullCircleRadians = 2f * (float)Math.PI;
@@ -25,9 +28,8 @@ internal static class SvgSceneTextCompiler
 
     private readonly record struct ShapedSequentialRunSegment(SvgTextBase StyleSource, ushort[] Glyphs, SKPoint[] Points);
 
-    private readonly record struct LogicalBidiRun(int StartCharIndex, int Length, int Direction);
-
-    private readonly record struct TextPathRun(SvgTextBase StyleSource, string Text, float Dx, float Dy);
+    // Offset: a new absolute offset along the path. FirstCharacter: the place of the run in the text of its element, for rotate.
+    private readonly record struct TextPathRun(SvgTextBase StyleSource, string Text, float? Dx = null, float? Dy = null, float? Offset = null, int FirstCharacter = 0);
 
     private readonly record struct PositionedTextPathRun(SvgTextBase StyleSource, string Text, PositionedCodepointPlacement[] Placements);
 
@@ -76,11 +78,32 @@ internal static class SvgSceneTextCompiler
         }
 
         public SvgTextBase StyleSource { get; }
-        public string Codepoint { get; }
+        public string Codepoint { get; set; }
+        public FlattenedTextCodepoint Mark { get; set; }
         public float? X { get; set; }
         public float? Y { get; set; }
-        public float Dx { get; set; }
-        public float Dy { get; set; }
+        public float? Dx { get; set; } //was previously: float, so a value of an outer element took the place of an inner one's
+        public float? Dy { get; set; }
+        public float? Rotation { get; set; }
+    }
+
+    // A piece of text that is drawn as one: one style, and no position of its own but at its start.
+    private sealed class PlacedTextRun
+    {
+        public PlacedTextRun(SvgTextBase styleSource, string text, float x, float y, float[] rotations)
+        {
+            StyleSource = styleSource;
+            Text = text;
+            X = x;
+            Y = y;
+            Rotations = rotations;
+        }
+
+        public SvgTextBase StyleSource { get; }
+        public string Text { get; }
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float[] Rotations { get; }
     }
 
     private sealed class RotationState
@@ -214,7 +237,7 @@ internal static class SvgSceneTextCompiler
         };
 
         node.TotalTransform = parentTotalTransform.PreConcat(node.Transform);
-        node.IsRenderable = HasFeatures(svgTextBase, ignoreAttributes) && MaskingService.CanDraw(svgTextBase, ignoreAttributes);
+        node.IsRenderable = HasFeatures(svgTextBase, ignoreAttributes) && MaskingService.IsDisplayRendered(svgTextBase, ignoreAttributes); //was previously: MaskingService.CanDraw, which left out the visible parts of a hidden text
         node.HitTestTargetElement = svgTextBase;
         SvgSceneCompiler.AssignRetainedVisualState(node, svgTextBase);
         SvgSceneCompiler.AssignRetainedResourceKeys(node, svgTextBase);
@@ -247,7 +270,8 @@ internal static class SvgSceneTextCompiler
 
         var recorder = new SKPictureRecorder();
         var canvas = recorder.BeginRecording(cullRect);
-        DrawText(svgTextBase, viewport, ignoreAttributes | DrawAttributes.ClipPath | DrawAttributes.Mask | DrawAttributes.Opacity, canvas, assetLoader, references);
+        //was previously: | DrawAttributes.Opacity too, which left out fill-opacity and stroke-opacity of the text as well
+        DrawText(svgTextBase, viewport, ignoreAttributes | DrawAttributes.ClipPath | DrawAttributes.Mask, canvas, assetLoader, references);
         var localModel = recorder.EndRecording();
         node.LocalModel = localModel.Commands is { Count: > 0 } ? localModel : null;
 
@@ -324,6 +348,12 @@ internal static class SvgSceneTextCompiler
             return path.IsEmpty ? null : path;
         }
 
+        if (TryPlaceTextRuns(svgTextBase, ref currentX, ref currentY, viewport, geometryBounds, assetLoader, trimLeadingWhitespaceAtStart: true, out var placedRuns))
+        {
+            AppendPlacedTextRunsPath(placedRuns, geometryBounds, assetLoader, path);
+            return path.IsEmpty ? null : path;
+        }
+
         var useInitialPosition = true;
         var trimLeadingWhitespace = true;
         var previousEndedWithSpace = false;
@@ -342,6 +372,16 @@ internal static class SvgSceneTextCompiler
             rotationState: ResolveRotationState(svgTextBase, null),
             absolutePositionState: null);
         return path.IsEmpty ? null : path;
+    }
+
+    private static void AppendPlacedTextRunsPath(List<PlacedTextRun> runs, SKRect geometryBounds, ISvgAssetLoader assetLoader, SKPath path)
+    {
+        foreach (var run in runs)
+        {
+            var runX = run.X;
+            var runY = run.Y;
+            AppendTextStringPathAlignedLeft(run.StyleSource, run.Text, ref runX, ref runY, geometryBounds, assetLoader, path, run.Rotations);
+        }
     }
 
     private static void DrawTextBase(
@@ -377,6 +417,18 @@ internal static class SvgSceneTextCompiler
         {
             currentX = localCurrentX - baselineShift.X;
             currentY = localCurrentY - baselineShift.Y;
+            return;
+        }
+
+        if (TryPlaceTextRuns(svgTextBase, ref currentX, ref currentY, viewport, rootGeometryBounds, assetLoader, trimLeadingWhitespaceAtStart, out var placedRuns))
+        {
+            foreach (var run in placedRuns)
+            {
+                var runX = run.X;
+                var runY = run.Y;
+                DrawTextStringAlignedLeft(run.StyleSource, run.Text, ref runX, ref runY, rootGeometryBounds, ignoreAttributes, canvas, assetLoader, run.Rotations);
+            }
+
             return;
         }
 
@@ -424,15 +476,19 @@ internal static class SvgSceneTextCompiler
         }
 
         ApplyInitialSequentialOffsets(svgTextBase, viewport, ref currentX, ref currentY);
-        var totalAdvance = MeasureSequentialTextRuns(runs, geometryBounds, assetLoader);
+        runs = SplitSpacedCursiveRuns(runs);
+        var totalAdvance = MeasureSequentialTextRuns(runs, geometryBounds, assetLoader, out var runAdvances);
         var isVertical = IsVerticalWritingMode(svgTextBase);
-        var inlineOrigin = ApplyTextAnchor(svgTextBase, isVertical ? currentY : currentX, geometryBounds, totalAdvance);
+        var inlineOrigin = ApplyTextAnchor(runs[0].StyleSource, isVertical ? currentY : currentX, geometryBounds, totalAdvance); //was previously: svgTextBase; the first character of a chunk decides
         var drawX = isVertical ? currentX : inlineOrigin;
         var drawY = isVertical ? inlineOrigin : currentY;
 
         for (var i = 0; i < runs.Count; i++)
         {
-            AppendTextStringPathAlignedLeft(runs[i].StyleSource, runs[i].Text, ref drawX, ref drawY, geometryBounds, assetLoader, path);
+            var runX = drawX;
+            var runY = drawY;
+            AppendTextStringPathAlignedLeft(runs[i].StyleSource, runs[i].Text, ref runX, ref runY, geometryBounds, assetLoader, path);
+            ApplyInlineAdvance(svgTextBase, ref drawX, ref drawY, runAdvances[i]);
         }
 
         if (isVertical)
@@ -511,7 +567,7 @@ internal static class SvgSceneTextCompiler
                         svgTextBase,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(svgTextBase, contentNodeList, nodeIndex));
                     if (previousEndedWithSpace &&
                         svgTextBase.SpaceHandling != XmlSpaceHandling.Preserve &&
                         !string.IsNullOrEmpty(text) &&
@@ -556,7 +612,7 @@ internal static class SvgSceneTextCompiler
                     {
                         AppendPositionedTextStringPath(svgTextBase, text!, positionedPoints, rootGeometryBounds, assetLoader, path, rotations);
                         MeasurePositionedTextStringBounds(svgTextBase, text!, positionedPoints, rootGeometryBounds, assetLoader, rotations, out var positionedAdvance);
-                        MoveToAfterPositionedRun(svgTextBase, positionedPoints[positionedPoints.Length - 1], positionedAdvance, out currentX, out currentY);
+                        MoveToAfterPositionedRun(svgTextBase, text!, viewport, assetLoader, positionedPoints[positionedPoints.Length - 1], positionedAdvance, out currentX, out currentY);
                         useInitialPosition = false;
                         trimLeadingWhitespace = false;
                         previousEndedWithSpace = text.EndsWith(" ", StringComparison.Ordinal);
@@ -585,10 +641,10 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var appendedTextPathClip = AppendTextPathClip(svgTextPath, ref currentX, ref currentY, useInitialPosition, viewport, assetLoader, path);
+                    var trimsTextPath = trimLeadingWhitespace || previousEndedWithSpace;
+                    var appendedTextPathClip = AppendTextPathClip(svgTextPath, ref currentX, ref currentY, useInitialPosition, trimsTextPath, viewport, assetLoader, path);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextPath);
+                    PassWhitespace(svgTextPath, trimsTextPath, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     if (appendedTextPathClip == TextPathRenderResult.MissingGeometry &&
                         ShouldAbortFollowingContentAfterFailedTextPath(contentNodeList, nodeIndex))
                     {
@@ -639,7 +695,7 @@ internal static class SvgSceneTextCompiler
                         {
                             AppendPositionedTextStringPath(svgTextRef, referencedClipText!, referencedClipPoints, rootGeometryBounds, assetLoader, path, referencedClipRotations);
                             MeasurePositionedTextStringBounds(svgTextRef, referencedClipText!, referencedClipPoints, rootGeometryBounds, assetLoader, referencedClipRotations, out var referencedClipAdvance);
-                            MoveToAfterPositionedRun(svgTextRef, referencedClipPoints[referencedClipPoints.Length - 1], referencedClipAdvance, out currentX, out currentY);
+                            MoveToAfterPositionedRun(svgTextRef, referencedClipText!, viewport, assetLoader, referencedClipPoints[referencedClipPoints.Length - 1], referencedClipAdvance, out currentX, out currentY);
                             useInitialPosition = false;
                             trimLeadingWhitespace = false;
                             previousEndedWithSpace = referencedClipText.EndsWith(" ", StringComparison.Ordinal);
@@ -669,7 +725,9 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace || StartsPositionedTextChunk(svgTextSpan);
+                    //was previously: also when the child had x, y, dx, dy or a baseline-shift, so the space between it and
+                    // the text before it was lost
+                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
                     AppendTextClipPathBase(
                         svgTextSpan,
                         ref currentX,
@@ -684,8 +742,7 @@ internal static class SvgSceneTextCompiler
                     AdvanceInheritedAbsolutePositionState(absolutePositionState, svgTextSpan, childTrimLeadingWhitespace);
                     AdvanceInheritedRotationState(rotationState, svgTextSpan, childTrimLeadingWhitespace);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextSpan);
+                    PassWhitespace(svgTextSpan, childTrimLeadingWhitespace, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     break;
             }
         }
@@ -715,6 +772,12 @@ internal static class SvgSceneTextCompiler
         {
             currentX = localCurrentX - baselineShift.X;
             currentY = localCurrentY - baselineShift.Y;
+            return;
+        }
+
+        if (TryPlaceTextRuns(svgTextBase, ref currentX, ref currentY, viewport, rootGeometryBounds, assetLoader, trimLeadingWhitespaceAtStart, out var placedRuns))
+        {
+            AppendPlacedTextRunsPath(placedRuns, rootGeometryBounds, assetLoader, path);
             return;
         }
 
@@ -789,7 +852,7 @@ internal static class SvgSceneTextCompiler
                         svgTextBase,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(svgTextBase, contentNodeList, nodeIndex));
                     if (previousEndedWithSpace &&
                         svgTextBase.SpaceHandling != XmlSpaceHandling.Preserve &&
                         !string.IsNullOrEmpty(text) &&
@@ -808,10 +871,8 @@ internal static class SvgSceneTextCompiler
                         text = " ";
                     }
 
-                    var isValidFill = SvgScenePaintingService.IsValidFill(svgTextBase);
-                    var isValidStroke = SvgScenePaintingService.IsValidStroke(svgTextBase, rootGeometryBounds);
-
-                    if ((!isValidFill && !isValidStroke) || string.IsNullOrEmpty(text))
+                    //was previously: text without fill and stroke ended here too, and took no place in the line
+                    if (string.IsNullOrEmpty(text))
                     {
                         break;
                     }
@@ -836,7 +897,7 @@ internal static class SvgSceneTextCompiler
                         TryCreatePositionedCodepointPoints(svgTextBase, text!, xs, ys, dxs, dys, currentX, currentY, rootGeometryBounds, assetLoader, rotations, out var positionedPoints))
                     {
                         var fillAdvance = 0f;
-                        if (SvgScenePaintingService.IsValidFill(svgTextBase))
+                        if (IsFillDrawn(svgTextBase))
                         {
                             var fillPaint = SvgScenePaintingService.GetFillPaint(svgTextBase, rootGeometryBounds, assetLoader, ignoreAttributes);
                             if (fillPaint is not null)
@@ -846,13 +907,18 @@ internal static class SvgSceneTextCompiler
                         }
 
                         var strokeAdvance = 0f;
-                        if (SvgScenePaintingService.IsValidStroke(svgTextBase, rootGeometryBounds))
+                        if (IsStrokeDrawn(svgTextBase, rootGeometryBounds))
                         {
                             var strokePaint = SvgScenePaintingService.GetStrokePaint(svgTextBase, rootGeometryBounds, assetLoader, ignoreAttributes);
                             if (strokePaint is not null)
                             {
                                 strokeAdvance = DrawPositionedTextRuns(svgTextBase, text!, positionedPoints, rootGeometryBounds, strokePaint, canvas, assetLoader, rotations);
                             }
+                        }
+
+                        if (fillAdvance <= 0f && strokeAdvance <= 0f)
+                        {
+                            MeasurePositionedTextStringBounds(svgTextBase, text!, positionedPoints, rootGeometryBounds, assetLoader, rotations, out fillAdvance);
                         }
 
                         var decorationLayers = ResolveTextDecorationLayers(svgTextBase);
@@ -862,14 +928,14 @@ internal static class SvgSceneTextCompiler
                                 decorationLayers,
                                 svgTextBase,
                                 text!,
-                                CreatePositionedCodepointPlacements(svgTextBase, text!, positionedPoints, rotations),
+                                CreatePositionedCodepointPlacements(svgTextBase, text!, positionedPoints, rotations, rootGeometryBounds, assetLoader),
                                 rootGeometryBounds,
                                 ignoreAttributes,
                                 canvas,
                                 assetLoader);
                         }
 
-                        MoveToAfterPositionedRun(svgTextBase, positionedPoints[positionedPoints.Length - 1], Math.Max(fillAdvance, strokeAdvance), out currentX, out currentY);
+                        MoveToAfterPositionedRun(svgTextBase, text!, viewport, assetLoader, positionedPoints[positionedPoints.Length - 1], Math.Max(fillAdvance, strokeAdvance), out currentX, out currentY);
                         useInitialPosition = false;
                         trimLeadingWhitespace = false;
                         previousEndedWithSpace = text.EndsWith(" ", StringComparison.Ordinal);
@@ -896,10 +962,10 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var drewTextPath = DrawTextPath(svgTextPath, ref currentX, ref currentY, useInitialPosition, viewport, ignoreAttributes, canvas, assetLoader, references);
+                    var trimsTextPath = trimLeadingWhitespace || previousEndedWithSpace;
+                    var drewTextPath = DrawTextPath(svgTextPath, ref currentX, ref currentY, useInitialPosition, trimsTextPath, viewport, ignoreAttributes, canvas, assetLoader, references);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextPath);
+                    PassWhitespace(svgTextPath, trimsTextPath, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     if (drewTextPath == TextPathRenderResult.MissingGeometry &&
                         ShouldAbortFollowingContentAfterFailedTextPath(contentNodeList, nodeIndex))
                     {
@@ -924,9 +990,7 @@ internal static class SvgSceneTextCompiler
                         }
 
                         var referencedText = PrepareResolvedContent(svgTextRef, rawReferencedText!, trimLeadingWhitespace, previousEndedWithSpace);
-                        var referencedFill = SvgScenePaintingService.IsValidFill(svgTextRef);
-                        var referencedStroke = SvgScenePaintingService.IsValidStroke(svgTextRef, rootGeometryBounds);
-                        if ((!referencedFill && !referencedStroke) || string.IsNullOrEmpty(referencedText))
+                        if (string.IsNullOrEmpty(referencedText))
                         {
                             break;
                         }
@@ -951,7 +1015,7 @@ internal static class SvgSceneTextCompiler
                             TryCreatePositionedCodepointPoints(svgTextRef, referencedText!, referencedXs, referencedYs, referencedDxs, referencedDys, currentX, currentY, rootGeometryBounds, assetLoader, referencedRotations, out var referencedPoints))
                         {
                             var fillAdvance = 0f;
-                            if (SvgScenePaintingService.IsValidFill(svgTextRef))
+                            if (IsFillDrawn(svgTextRef))
                             {
                                 var fillPaint = SvgScenePaintingService.GetFillPaint(svgTextRef, rootGeometryBounds, assetLoader, ignoreAttributes);
                                 if (fillPaint is not null)
@@ -961,13 +1025,18 @@ internal static class SvgSceneTextCompiler
                             }
 
                             var strokeAdvance = 0f;
-                            if (SvgScenePaintingService.IsValidStroke(svgTextRef, rootGeometryBounds))
+                            if (IsStrokeDrawn(svgTextRef, rootGeometryBounds))
                             {
                                 var strokePaint = SvgScenePaintingService.GetStrokePaint(svgTextRef, rootGeometryBounds, assetLoader, ignoreAttributes);
                                 if (strokePaint is not null)
                                 {
                                     strokeAdvance = DrawPositionedTextRuns(svgTextRef, referencedText!, referencedPoints, rootGeometryBounds, strokePaint, canvas, assetLoader, referencedRotations);
                                 }
+                            }
+
+                            if (fillAdvance <= 0f && strokeAdvance <= 0f)
+                            {
+                                MeasurePositionedTextStringBounds(svgTextRef, referencedText!, referencedPoints, rootGeometryBounds, assetLoader, referencedRotations, out fillAdvance);
                             }
 
                             var decorationLayers = ResolveTextDecorationLayers(svgTextRef);
@@ -977,14 +1046,14 @@ internal static class SvgSceneTextCompiler
                                     decorationLayers,
                                     svgTextRef,
                                     referencedText!,
-                                    CreatePositionedCodepointPlacements(svgTextRef, referencedText!, referencedPoints, referencedRotations),
+                                    CreatePositionedCodepointPlacements(svgTextRef, referencedText!, referencedPoints, referencedRotations, rootGeometryBounds, assetLoader),
                                     rootGeometryBounds,
                                     ignoreAttributes,
                                     canvas,
                                     assetLoader);
                             }
 
-                            MoveToAfterPositionedRun(svgTextRef, referencedPoints[referencedPoints.Length - 1], Math.Max(fillAdvance, strokeAdvance), out currentX, out currentY);
+                            MoveToAfterPositionedRun(svgTextRef, referencedText!, viewport, assetLoader, referencedPoints[referencedPoints.Length - 1], Math.Max(fillAdvance, strokeAdvance), out currentX, out currentY);
                             useInitialPosition = false;
                             trimLeadingWhitespace = false;
                             previousEndedWithSpace = referencedText.EndsWith(" ", StringComparison.Ordinal);
@@ -1012,7 +1081,7 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace || StartsPositionedTextChunk(svgTextSpan);
+                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
                     DrawTextBase(
                         svgTextSpan,
                         ref currentX,
@@ -1029,8 +1098,7 @@ internal static class SvgSceneTextCompiler
                     AdvanceInheritedAbsolutePositionState(absolutePositionState, svgTextSpan, childTrimLeadingWhitespace);
                     AdvanceInheritedRotationState(rotationState, svgTextSpan, childTrimLeadingWhitespace);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextSpan);
+                    PassWhitespace(svgTextSpan, childTrimLeadingWhitespace, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     break;
             }
         }
@@ -1055,7 +1123,7 @@ internal static class SvgSceneTextCompiler
         for (var i = 0; i < runs.Count; i++)
         {
             var run = runs[i];
-            if (SvgScenePaintingService.IsValidFill(run.StyleSource))
+            if (IsFillDrawn(run.StyleSource))
             {
                 var fillPaint = SvgScenePaintingService.GetFillPaint(run.StyleSource, geometryBounds, assetLoader, ignoreAttributes);
                 if (fillPaint is not null)
@@ -1064,7 +1132,7 @@ internal static class SvgSceneTextCompiler
                 }
             }
 
-            if (SvgScenePaintingService.IsValidStroke(run.StyleSource, geometryBounds))
+            if (IsStrokeDrawn(run.StyleSource, geometryBounds))
             {
                 var strokePaint = SvgScenePaintingService.GetStrokePaint(run.StyleSource, geometryBounds, assetLoader, ignoreAttributes);
                 if (strokePaint is not null)
@@ -1166,24 +1234,6 @@ internal static class SvgSceneTextCompiler
         return HasRenderableTextContentAfter(contentNodes, index);
     }
 
-    private static bool HasRenderableTextBaseSibling(IReadOnlyList<ISvgNode> contentNodes, int index, int step)
-    {
-        for (var i = index + step; i >= 0 && i < contentNodes.Count; i += step)
-        {
-            if (contentNodes[i] is SvgTextBase textBase)
-            {
-                return CanRenderTextSubtree(textBase);
-            }
-
-            if (!string.IsNullOrWhiteSpace(contentNodes[i].Content))
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
     private static void DrawTextString(
         SvgTextBase svgTextBase,
         string text,
@@ -1197,7 +1247,7 @@ internal static class SvgSceneTextCompiler
         float[] rotations)
     {
         var fillAdvance = 0f;
-        if (SvgScenePaintingService.IsValidFill(svgTextBase))
+        if (IsFillDrawn(svgTextBase))
         {
             var fillPaint = SvgScenePaintingService.GetFillPaint(svgTextBase, geometryBounds, assetLoader, ignoreAttributes);
             if (fillPaint is not null)
@@ -1207,13 +1257,18 @@ internal static class SvgSceneTextCompiler
         }
 
         var strokeAdvance = 0f;
-        if (SvgScenePaintingService.IsValidStroke(svgTextBase, geometryBounds))
+        if (IsStrokeDrawn(svgTextBase, geometryBounds))
         {
             var strokePaint = SvgScenePaintingService.GetStrokePaint(svgTextBase, geometryBounds, assetLoader, ignoreAttributes);
             if (strokePaint is not null)
             {
                 strokeAdvance = DrawTextRuns(svgTextBase, text, x, y, geometryBounds, strokePaint, canvas, assetLoader, rotations);
             }
+        }
+
+        if (fillAdvance <= 0f && strokeAdvance <= 0f)
+        {
+            _ = MeasureTextStringBounds(svgTextBase, text, x, y, geometryBounds, assetLoader, rotations, out fillAdvance);
         }
 
         DrawResolvedTextDecorations(svgTextBase, text, x, y, geometryBounds, ignoreAttributes, canvas, assetLoader, rotations, forceLeftAlign: false);
@@ -1258,6 +1313,11 @@ internal static class SvgSceneTextCompiler
         bool forceLeftAlign,
         float[] rotations)
     {
+        if (!IsTextVisible(svgTextBase))
+        {
+            targetPath = new SKPath(); // hidden text does not clip, but the text after it stays in its place
+        }
+
         var paint = new SKPaint();
         PaintingService.SetPaintText(svgTextBase, geometryBounds, paint);
         var textAlign = forceLeftAlign ? SKTextAlign.Left : paint.TextAlign;
@@ -1270,7 +1330,7 @@ internal static class SvgSceneTextCompiler
 
         if (TryCreateAlignedCodepointPlacements(
                 svgTextBase,
-                text,
+                ref text,
                 anchorX,
                 anchorY,
                 geometryBounds,
@@ -1370,16 +1430,22 @@ internal static class SvgSceneTextCompiler
         SKPath path,
         float[] rotations)
     {
+        if (!IsTextVisible(svgTextBase))
+        {
+            return;
+        }
+
         var paint = new SKPaint();
         PaintingService.SetPaintText(svgTextBase, geometryBounds, paint);
         paint.TextAlign = SKTextAlign.Left;
 
+        var placements = CreatePositionedCodepointPlacements(svgTextBase, text, points, rotations, geometryBounds, assetLoader);
         var pointIndex = 0;
         var charIndex = 0;
         while (TryReadNextCodepoint(text, ref charIndex, out var codepoint))
         {
-            var point = points[pointIndex];
-            var rotation = GetRotationDegrees(rotations, pointIndex);
+            var point = placements[pointIndex].Point;
+            var rotation = placements[pointIndex].RotationDegrees;
             pointIndex++;
             var localPaint = paint.Clone();
             if (SvgFontTextRenderer.TryGetLayout(svgTextBase, codepoint, localPaint, assetLoader, out var svgFontLayout) &&
@@ -1420,7 +1486,7 @@ internal static class SvgSceneTextCompiler
             return verticalAdvance;
         }
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, anchorX, anchorY, geometryBounds, textAlign, assetLoader, rotations, out var placements, out var totalAdvance))
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, anchorX, anchorY, geometryBounds, textAlign, assetLoader, rotations, out var placements, out var totalAdvance))
         {
             _ = DrawCodepointPlacements(svgTextBase, text, placements, geometryBounds, paint, canvas, assetLoader);
             return totalAdvance;
@@ -1523,8 +1589,13 @@ internal static class SvgSceneTextCompiler
         }
     }
 
-    private static void MoveToAfterPositionedRun(SvgTextBase svgTextBase, SKPoint lastPoint, float advance, out float currentX, out float currentY)
+    private static void MoveToAfterPositionedRun(SvgTextBase svgTextBase, string text, SKRect geometryBounds, ISvgAssetLoader assetLoader, SKPoint lastPoint, float advance, out float currentX, out float currentY)
     {
+        if (IsVerticalWritingMode(svgTextBase))
+        {
+            GetVerticalCell(svgTextBase, SplitCodepoints(text)[^1], geometryBounds, assetLoader, out _, out advance);
+        }
+
         currentX = lastPoint.X;
         currentY = lastPoint.Y;
         ApplyInlineAdvance(svgTextBase, ref currentX, ref currentY, advance);
@@ -1549,6 +1620,33 @@ internal static class SvgSceneTextCompiler
         return rotation + GetVerticalGlyphRotationDegrees(svgTextBase, codepoint);
     }
 
+    // The place of a glyph (or of a run of sideways glyphs) in vertical text. The line runs down through the
+    // middle of the em boxes (the central baseline). An upright glyph takes one em of it, a sideways one its
+    // own advance. The offset leads from the point on the line to the origin the glyph is drawn from.
+    //was previously: sideways glyphs were turned to the left, so the text read upwards, and all glyphs were
+    // put in the line by the middle of their ink
+    private static void GetVerticalCell(
+        SvgTextBase svgTextBase,
+        string text,
+        SKRect geometryBounds,
+        ISvgAssetLoader assetLoader,
+        out SKPoint offset,
+        out float advance)
+    {
+        var paint = CreateTextMetricsPaint(svgTextBase, geometryBounds);
+        paint.TextAlign = SKTextAlign.Left;
+        var codepoint = SplitCodepoints(text)[0];
+        var metrics = assetLoader.GetFontMetrics(ResolveFallbackCodepoint(svgTextBase, codepoint, paint, assetLoader).Paint);
+        var orientation = GetVerticalGlyphRotationDegrees(svgTextBase, codepoint);
+        var width = MeasureNaturalTextAdvanceHorizontal(svgTextBase, text, geometryBounds, assetLoader);
+        advance = NearlyEquals(orientation, 90f) || NearlyEquals(orientation, 270f) ? width : paint.TextSize;
+
+        var middle = new SKPoint(width * 0.5f, (metrics.Ascent + metrics.Descent) * 0.5f);
+        var radians = orientation * (float)Math.PI / 180f;
+        var turned = RotatePoint(middle, new SKPoint(0f, 0f), (float)Math.Cos(radians), (float)Math.Sin(radians));
+        offset = new SKPoint(-turned.X, (advance * 0.5f) - turned.Y);
+    }
+
     private static float GetVerticalGlyphRotationDegrees(SvgTextBase svgTextBase, string codepoint)
     {
         var glyphOrientation = GetInheritedTextAttribute(svgTextBase, "glyph-orientation-vertical");
@@ -1564,14 +1662,15 @@ internal static class SvgSceneTextCompiler
 
                 if (float.TryParse(glyphOrientation, NumberStyles.Float, CultureInfo.InvariantCulture, out var explicitRotation))
                 {
-                    return IsUprightVerticalCodepoint(codepoint)
-                        ? explicitRotation
-                        : explicitRotation - 90f;
+                    // SVG 1.1, 10.7.3: 0, 90, 180 or 270 degrees, for every glyph; other angles are rounded.
+                    //was previously: explicitRotation - 90 for sideways glyphs
+                    var quarters = (int)Math.Round(explicitRotation / 90f) % 4;
+                    return (quarters < 0 ? quarters + 4 : quarters) * 90f;
                 }
             }
         }
 
-        return IsUprightVerticalCodepoint(codepoint) ? 0f : -90f;
+        return IsUprightVerticalCodepoint(codepoint) ? 0f : 90f; //was previously: -90f
     }
 
     private static bool IsUprightVerticalCodepoint(string codepoint)
@@ -1657,8 +1756,10 @@ internal static class SvgSceneTextCompiler
         {
             var codepoint = codepoints[i];
             var rotation = GetCodepointRotationDegrees(svgTextBase, codepoint, rotations, i);
-            var upright = NearlyEquals(rotation, 0f) && IsUprightVerticalCodepoint(codepoint);
-            if (upright)
+            var orientation = GetVerticalGlyphRotationDegrees(svgTextBase, codepoint);
+
+            // Only sideways glyphs without a rotation of their own make a run; every other glyph turns in its place.
+            if (!NearlyEquals(orientation, 90f) || !NearlyEquals(rotation, orientation))
             {
                 FlushSegment();
                 segments.Add((codepoint, rotation));
@@ -1672,15 +1773,7 @@ internal static class SvgSceneTextCompiler
                 continue;
             }
 
-            if (NearlyEquals(rotation, currentRotation))
-            {
-                builder.Append(codepoint);
-                continue;
-            }
-
-            FlushSegment();
             builder.Append(codepoint);
-            currentRotation = rotation;
         }
 
         FlushSegment();
@@ -1689,30 +1782,17 @@ internal static class SvgSceneTextCompiler
             return false;
         }
 
-        for (var i = 0; i < segments.Count; i++)
-        {
-            totalAdvance += MeasureNaturalTextAdvanceHorizontal(svgTextBase, segments[i].Text, geometryBounds, assetLoader);
-        }
-
-        var currentY = 0f;
         placements = new VerticalTextRunPlacement[segments.Count];
         for (var i = 0; i < segments.Count; i++)
         {
-            var segmentAdvance = MeasureNaturalTextAdvanceHorizontal(svgTextBase, segments[i].Text, geometryBounds, assetLoader);
-            var tempPlacement = new PositionedCodepointPlacement(new SKPoint(0f, 0f), segments[i].Rotation, 1f, 0f);
-            var tempRun = new VerticalTextRunPlacement(segments[i].Text, tempPlacement, segmentAdvance);
-            var tempBounds = MeasureVerticalTextRunPlacementsBounds(svgTextBase, new[] { tempRun }, geometryBounds, assetLoader, out _);
-            var placementX = -((tempBounds.Left + tempBounds.Right) * 0.5f);
-            var placementY = currentY - tempBounds.Top;
-            var placement = new PositionedCodepointPlacement(new SKPoint(placementX, placementY), segments[i].Rotation, 1f, placementX);
-            placements[i] = new VerticalTextRunPlacement(segments[i].Text, placement, segmentAdvance);
-            currentY += segmentAdvance;
+            GetVerticalCell(svgTextBase, segments[i].Text, geometryBounds, assetLoader, out var offset, out var segmentAdvance);
+            var point = new SKPoint(offset.X, totalAdvance + offset.Y);
+            placements[i] = new VerticalTextRunPlacement(segments[i].Text, new PositionedCodepointPlacement(point, segments[i].Rotation, 1f, point.X), segmentAdvance);
+            totalAdvance += segmentAdvance;
         }
 
-        var measuredBounds = MeasureVerticalTextRunPlacementsBounds(svgTextBase, placements, geometryBounds, assetLoader, out _);
-        var alignedTop = GetAlignedStartCoordinate(anchorY, measuredBounds.Height, textAlign);
         var offsetX = anchorX;
-        var offsetY = alignedTop - measuredBounds.Top;
+        var offsetY = GetAlignedStartCoordinate(anchorY, totalAdvance, textAlign);
 
         for (var i = 0; i < placements.Length; i++)
         {
@@ -1726,6 +1806,16 @@ internal static class SvgSceneTextCompiler
         }
 
         return true;
+    }
+
+    // The placement of what follows in the same run, in the direction the run is turned to.
+    private static PositionedCodepointPlacement AdvancePlacement(PositionedCodepointPlacement placement, float advance)
+    {
+        var radians = placement.RotationDegrees * (float)Math.PI / 180f;
+        var point = new SKPoint(
+            placement.Point.X + (advance * (float)Math.Cos(radians)),
+            placement.Point.Y + (advance * (float)Math.Sin(radians)));
+        return new PositionedCodepointPlacement(point, placement.RotationDegrees, 1f, point.X);
     }
 
     private static float DrawVerticalTextRunPlacements(
@@ -1771,11 +1861,7 @@ internal static class SvgSceneTextCompiler
             {
                 var spanPaint = localPaint.Clone();
                 spanPaint.Typeface = spans[spanIndex].Typeface;
-                var spanPlacement = new PositionedCodepointPlacement(
-                    new SKPoint(placement.Placement.Point.X + localOffsetX, placement.Placement.Point.Y),
-                    placement.Placement.RotationDegrees,
-                    1f,
-                    placement.Placement.Point.X + localOffsetX);
+                var spanPlacement = AdvancePlacement(placement.Placement, localOffsetX);
                 DrawPositionedText(ApplyBrowserCompatibleBidiControls(svgTextBase, spans[spanIndex].Text), spanPlacement, spanPaint, canvas);
                 localOffsetX += spans[spanIndex].Advance;
             }
@@ -1821,11 +1907,7 @@ internal static class SvgSceneTextCompiler
             {
                 var spanPaint = localPaint.Clone();
                 spanPaint.Typeface = spans[spanIndex].Typeface;
-                var spanPlacement = new PositionedCodepointPlacement(
-                    new SKPoint(placement.Placement.Point.X + localOffsetX, placement.Placement.Point.Y),
-                    placement.Placement.RotationDegrees,
-                    1f,
-                    placement.Placement.Point.X + localOffsetX);
+                var spanPlacement = AdvancePlacement(placement.Placement, localOffsetX);
                 AppendPositionedTextPath(targetPath, ApplyBrowserCompatibleBidiControls(svgTextBase, spans[spanIndex].Text), spanPlacement, spanPaint, assetLoader);
                 localOffsetX += spans[spanIndex].Advance;
             }
@@ -1858,7 +1940,7 @@ internal static class SvgSceneTextCompiler
     {
         PaintingService.SetPaintText(svgTextBase, geometryBounds, paint);
         paint.TextAlign = SKTextAlign.Left;
-        var placements = CreatePositionedCodepointPlacements(svgTextBase, text, points, rotations);
+        var placements = CreatePositionedCodepointPlacements(svgTextBase, text, points, rotations, geometryBounds, assetLoader);
 
         var fallbackText = GetBrowserCompatibleFallbackText(svgTextBase, text, assetLoader);
         if (!HasPositionedSvgFontLayouts(svgTextBase, text, paint, assetLoader))
@@ -2155,6 +2237,7 @@ internal static class SvgSceneTextCompiler
         ref float currentX,
         ref float currentY,
         bool useCurrentPositionOffset,
+        bool trimLeadingWhitespaceAtStart,
         SKRect viewport,
         DrawAttributes ignoreAttributes,
         SKCanvas canvas,
@@ -2162,7 +2245,7 @@ internal static class SvgSceneTextCompiler
         HashSet<Uri> references)
     {
         if (!HasFeatures(svgTextPath, ignoreAttributes) ||
-            !MaskingService.CanDraw(svgTextPath, ignoreAttributes) ||
+            !MaskingService.IsDisplayRendered(svgTextPath, ignoreAttributes) || //was previously: !MaskingService.CanDraw(svgTextPath, ignoreAttributes)
             SvgService.HasRecursiveReference(svgTextPath, static e => e.ReferencedPath, new HashSet<Uri>()))
         {
             return TextPathRenderResult.NotRendered;
@@ -2173,7 +2256,7 @@ internal static class SvgSceneTextCompiler
             return TextPathRenderResult.MissingGeometry;
         }
 
-        if (!TryCollectTextPathRuns(svgTextPath, viewport, out var runs))
+        if (!TryCollectTextPathRuns(svgTextPath, trimLeadingWhitespaceAtStart, viewport, IsTextReferenceRenderingEnabled(assetLoader), out var runs))
         {
             return TextPathRenderResult.NotRendered;
         }
@@ -2198,6 +2281,7 @@ internal static class SvgSceneTextCompiler
         ref float currentX,
         ref float currentY,
         bool useCurrentPositionOffset,
+        bool trimLeadingWhitespaceAtStart,
         SKRect viewport,
         ISvgAssetLoader assetLoader,
         SKPath path)
@@ -2212,7 +2296,7 @@ internal static class SvgSceneTextCompiler
             return TextPathRenderResult.MissingGeometry;
         }
 
-        if (!TryCollectTextPathRuns(svgTextPath, viewport, out var runs) || runs.Count == 0)
+        if (!TryCollectTextPathRuns(svgTextPath, trimLeadingWhitespaceAtStart, viewport, IsTextReferenceRenderingEnabled(assetLoader), out var runs) || runs.Count == 0)
         {
             return TextPathRenderResult.NotRendered;
         }
@@ -2331,6 +2415,16 @@ internal static class SvgSceneTextCompiler
             return;
         }
 
+        if (TryPlaceTextRuns(svgTextBase, ref currentX, ref currentY, viewport, viewport, assetLoader, trimLeadingWhitespaceAtStart, out var placedRuns))
+        {
+            foreach (var run in placedRuns)
+            {
+                UnionBounds(ref bounds, MeasureTextStringBoundsAlignedLeft(run.StyleSource, run.Text, run.X, run.Y, viewport, assetLoader, run.Rotations, out _));
+            }
+
+            return;
+        }
+
         var useInitialPosition = true;
         var trimLeadingWhitespace = trimLeadingWhitespaceAtStart;
         var previousEndedWithSpace = false;
@@ -2392,7 +2486,7 @@ internal static class SvgSceneTextCompiler
                         svgTextBase,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(svgTextBase, contentNodeList, nodeIndex));
                     if (previousEndedWithSpace &&
                         svgTextBase.SpaceHandling != XmlSpaceHandling.Preserve &&
                         !string.IsNullOrEmpty(text) &&
@@ -2437,7 +2531,7 @@ internal static class SvgSceneTextCompiler
                     {
                         var positionedTextBounds = MeasurePositionedTextStringBounds(svgTextBase, text!, positionedPoints, viewport, assetLoader, rotations, out var positionedAdvance);
                         UnionBounds(ref bounds, positionedTextBounds);
-                        MoveToAfterPositionedRun(svgTextBase, positionedPoints[positionedPoints.Length - 1], positionedAdvance, out currentX, out currentY);
+                        MoveToAfterPositionedRun(svgTextBase, text!, viewport, assetLoader, positionedPoints[positionedPoints.Length - 1], positionedAdvance, out currentX, out currentY);
                         useInitialPosition = false;
                         trimLeadingWhitespace = false;
                         previousEndedWithSpace = text.EndsWith(" ", StringComparison.Ordinal);
@@ -2467,10 +2561,10 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var measuredTextPath = MeasureTextPath(svgTextPath, ref currentX, ref currentY, useInitialPosition, viewport, assetLoader, ref bounds);
+                    var trimsTextPath = trimLeadingWhitespace || previousEndedWithSpace;
+                    var measuredTextPath = MeasureTextPath(svgTextPath, ref currentX, ref currentY, useInitialPosition, trimsTextPath, viewport, assetLoader, ref bounds);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextPath);
+                    PassWhitespace(svgTextPath, trimsTextPath, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     if (measuredTextPath == TextPathRenderResult.MissingGeometry &&
                         ShouldAbortFollowingContentAfterFailedTextPath(contentNodeList, nodeIndex))
                     {
@@ -2521,7 +2615,7 @@ internal static class SvgSceneTextCompiler
                         {
                             var referencedTextBounds = MeasurePositionedTextStringBounds(svgTextRef, referencedMeasureText!, referencedMeasurePoints, viewport, assetLoader, referencedMeasureRotations, out var referencedPositionedAdvance);
                             UnionBounds(ref bounds, referencedTextBounds);
-                            MoveToAfterPositionedRun(svgTextRef, referencedMeasurePoints[referencedMeasurePoints.Length - 1], referencedPositionedAdvance, out currentX, out currentY);
+                            MoveToAfterPositionedRun(svgTextRef, referencedMeasureText!, viewport, assetLoader, referencedMeasurePoints[referencedMeasurePoints.Length - 1], referencedPositionedAdvance, out currentX, out currentY);
                             useInitialPosition = false;
                             trimLeadingWhitespace = false;
                             previousEndedWithSpace = referencedMeasureText.EndsWith(" ", StringComparison.Ordinal);
@@ -2552,7 +2646,7 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace || StartsPositionedTextChunk(svgTextSpan);
+                    var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
                     MeasureTextBase(
                         svgTextSpan,
                         ref currentX,
@@ -2566,8 +2660,7 @@ internal static class SvgSceneTextCompiler
                     AdvanceInheritedAbsolutePositionState(absolutePositionState, svgTextSpan, childTrimLeadingWhitespace);
                     AdvanceInheritedRotationState(rotationState, svgTextSpan, childTrimLeadingWhitespace);
                     useInitialPosition = false;
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = EndsWithCollapsedSpace(svgTextSpan);
+                    PassWhitespace(svgTextSpan, childTrimLeadingWhitespace, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                     break;
             }
         }
@@ -2603,6 +2696,7 @@ internal static class SvgSceneTextCompiler
         ref float currentX,
         ref float currentY,
         bool useCurrentPositionOffset,
+        bool trimLeadingWhitespaceAtStart,
         SKRect viewport,
         ISvgAssetLoader assetLoader,
         ref SKRect bounds)
@@ -2617,7 +2711,7 @@ internal static class SvgSceneTextCompiler
             return TextPathRenderResult.MissingGeometry;
         }
 
-        if (!TryCollectTextPathRuns(svgTextPath, viewport, out var runs) || runs.Count == 0)
+        if (!TryCollectTextPathRuns(svgTextPath, trimLeadingWhitespaceAtStart, viewport, IsTextReferenceRenderingEnabled(assetLoader), out var runs) || runs.Count == 0)
         {
             return TextPathRenderResult.NotRendered;
         }
@@ -2689,7 +2783,7 @@ internal static class SvgSceneTextCompiler
             return MeasureVerticalTextRunPlacementsBounds(svgTextBase, verticalPlacements, viewport, assetLoader, out _);
         }
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, anchorX, anchorY, viewport, paint.TextAlign, assetLoader, rotations, out var placements, out var totalAdvance))
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, anchorX, anchorY, viewport, paint.TextAlign, assetLoader, rotations, out var placements, out var totalAdvance))
         {
             advance = totalAdvance;
             return MeasureCodepointPlacementBounds(svgTextBase, text, placements, viewport, assetLoader, out _);
@@ -2749,7 +2843,7 @@ internal static class SvgSceneTextCompiler
 
         var bounds = SKRect.Empty;
         advance = 0f;
-        var placements = CreatePositionedCodepointPlacements(svgTextBase, text, points, rotations);
+        var placements = CreatePositionedCodepointPlacements(svgTextBase, text, points, rotations, viewport, assetLoader);
 
         var placementIndex = 0;
         var charIndex = 0;
@@ -2927,8 +3021,11 @@ internal static class SvgSceneTextCompiler
         SvgTextBase svgTextBase,
         string text,
         SKPoint[] points,
-        float[] rotations)
+        float[] rotations,
+        SKRect geometryBounds,
+        ISvgAssetLoader assetLoader)
     {
+        var isVertical = IsVerticalWritingMode(svgTextBase);
         var codepoints = SplitCodepoints(text);
         if (points.Length == 0 || codepoints.Count == 0)
         {
@@ -2939,7 +3036,14 @@ internal static class SvgSceneTextCompiler
         for (var i = 0; i < points.Length; i++)
         {
             var codepoint = i < codepoints.Count ? codepoints[i] : string.Empty;
-            placements[i] = new PositionedCodepointPlacement(points[i], GetCodepointRotationDegrees(svgTextBase, codepoint, rotations, i), 1f, points[i].X);
+            var point = points[i];
+            if (isVertical && codepoint.Length > 0)
+            {
+                GetVerticalCell(svgTextBase, codepoint, geometryBounds, assetLoader, out var offset, out _);
+                point = new SKPoint(point.X + offset.X, point.Y + offset.Y);
+            }
+
+            placements[i] = new PositionedCodepointPlacement(point, GetCodepointRotationDegrees(svgTextBase, codepoint, rotations, i), 1f, point.X);
         }
 
         return placements;
@@ -2971,7 +3075,7 @@ internal static class SvgSceneTextCompiler
 
     private static int CountCodepoints(string text)
     {
-        return text.Length - CountLowSurrogates(text);
+        return SplitCodepoints(text).Count; //was previously: text.Length - CountLowSurrogates(text)
     }
 
     private static int GetLastCodepointStart(string text)
@@ -2993,8 +3097,53 @@ internal static class SvgSceneTextCompiler
             charIndex++;
         }
 
+        // Marks that sit on a letter, and what a joiner ties together, are placed and turned with it.
+        //was previously: each code point by itself, so an accent of a rotated letter stood beside it
+        while (charIndex < text.Length)
+        {
+            var scalar = ReadScalar(text, charIndex);
+            if (text[charIndex - 1] == ZeroWidthNonJoiner)
+            {
+                break;
+            }
+
+            if (!IsClusterExtension(text, charIndex, scalar) && text[charIndex - 1] != ZeroWidthJoiner)
+            {
+                break;
+            }
+
+            charIndex += scalar > char.MaxValue ? 2 : 1;
+        }
+
         codepoint = text.Substring(start, charIndex - start);
         return true;
+    }
+
+    private const char ZeroWidthJoiner = '\u200D';
+    private const char ZeroWidthNonJoiner = '\u200C';
+
+    private static int ReadScalar(string text, int index)
+    {
+        return index + 1 < text.Length && char.IsSurrogatePair(text[index], text[index + 1])
+            ? char.ConvertToUtf32(text[index], text[index + 1])
+            : text[index];
+    }
+
+    private static bool IsClusterExtension(string text, int index, int scalar)
+    {
+        return scalar is ZeroWidthJoiner or ZeroWidthNonJoiner or >= 0x1F3FB and <= 0x1F3FF or >= 0xE0020 and <= 0xE007F ||
+               CharUnicodeInfo.GetUnicodeCategory(text, index) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
+
+    private static int CountScalars(string text)
+    {
+        var count = 0;
+        for (var i = 0; i < text.Length; i += ReadScalar(text, i) > char.MaxValue ? 2 : 1)
+        {
+            count++;
+        }
+
+        return count;
     }
 
     private static int CountLowSurrogates(string text)
@@ -3215,7 +3364,7 @@ internal static class SvgSceneTextCompiler
             canvas.SetMatrix(SKMatrix.CreateScale(placement.ScaleX, 1f, scalePivot.X, scalePivot.Y));
         }
 
-        svgFontLayout.Draw(canvas, paint, placement.Point.X, placement.Point.Y);
+        svgFontLayout.Draw(canvas, KeepShaderInUserSpace(paint, placement), placement.Point.X, placement.Point.Y);
         canvas.Restore();
     }
 
@@ -3253,8 +3402,37 @@ internal static class SvgSceneTextCompiler
             canvas.SetMatrix(SKMatrix.CreateScale(placement.ScaleX, 1f, scalePivot.X, scalePivot.Y));
         }
 
-        canvas.DrawText(text, placement.Point.X, placement.Point.Y, paint);
+        canvas.DrawText(text, placement.Point.X, placement.Point.Y, KeepShaderInUserSpace(paint, placement));
         canvas.Restore();
+    }
+
+    // Gradients and patterns lie in the user space of the text; they do not turn or stretch with a single letter.
+    //was previously: the paint as it is, so each rotated letter showed another part of the gradient
+    private static SKPaint KeepShaderInUserSpace(SKPaint paint, PositionedCodepointPlacement placement)
+    {
+        var glyphMatrix = SKMatrix.CreateRotationDegrees(placement.RotationDegrees, placement.Point.X, placement.Point.Y);
+        if (placement.ScaleX != 1f)
+        {
+            var scalePivot = GetScalePivot(placement);
+            glyphMatrix = glyphMatrix.PreConcat(SKMatrix.CreateScale(placement.ScaleX, 1f, scalePivot.X, scalePivot.Y));
+        }
+
+        if (paint.Shader is null || !glyphMatrix.TryInvert(out var inverse))
+        {
+            return paint;
+        }
+
+        SKShader shader = paint.Shader switch
+        {
+            LinearGradientShader linear => linear with { LocalMatrix = inverse.PreConcat(linear.LocalMatrix ?? SKMatrix.Identity) },
+            RadialGradientShader radial => radial with { LocalMatrix = inverse.PreConcat(radial.LocalMatrix ?? SKMatrix.Identity) },
+            TwoPointConicalGradientShader conical => conical with { LocalMatrix = inverse.PreConcat(conical.LocalMatrix ?? SKMatrix.Identity) },
+            PictureShader picture => picture with { LocalMatrix = inverse.PreConcat(picture.LocalMatrix) },
+            _ => paint.Shader
+        };
+        var result = paint.Clone();
+        result.Shader = shader;
+        return result;
     }
 
     private static void AppendPositionedLayoutPath(
@@ -3568,7 +3746,26 @@ internal static class SvgSceneTextCompiler
         PaintingService.SetPaintText(svgTextBase, geometryBounds, alignmentPaint);
         var textAlign = forceLeftAlign ? SKTextAlign.Left : alignmentPaint.TextAlign;
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, anchorX, anchorY, geometryBounds, textAlign, assetLoader, rotations, out var placements, out _))
+        // In vertical text the lines run down with the text, beside upright and sideways letters alike.
+        //was previously: each upright letter had a short line across
+        if (TryCreateVerticalTextRunPlacements(svgTextBase, text, anchorX, anchorY, geometryBounds, textAlign, assetLoader, rotations, out _, out var verticalAdvance))
+        {
+            var metrics = assetLoader.GetFontMetrics(CreateTextMetricsPaint(svgTextBase, geometryBounds));
+            var origin = new SKPoint(
+                anchorX + ((metrics.Ascent + metrics.Descent) * 0.5f),
+                GetAlignedStartCoordinate(anchorY, verticalAdvance, textAlign));
+            // The line is turned and not the canvas, so a gradient or a pattern lies in it as in the letters.
+            //was previously: the canvas was turned, and the gradient of the line with it
+            var line = new PositionedCodepointPlacement(origin, 90f, 1f, origin.X);
+            for (var i = 0; i < decorationLayers.Count; i++)
+            {
+                DrawTextDecorationLayer(decorationLayers[i], line, verticalAdvance, geometryBounds, ignoreAttributes, canvas, assetLoader);
+            }
+
+            return;
+        }
+
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, anchorX, anchorY, geometryBounds, textAlign, assetLoader, rotations, out var placements, out _))
         {
             DrawTextDecorations(decorationLayers, svgTextBase, text, placements, geometryBounds, ignoreAttributes, canvas, assetLoader);
             return;
@@ -3599,9 +3796,10 @@ internal static class SvgSceneTextCompiler
             return;
         }
 
+        var line = new PositionedCodepointPlacement(new SKPoint(startX, baselineY), 0f, 1f, startX);
         for (var i = 0; i < decorationLayers.Count; i++)
         {
-            DrawTextDecorationLayer(decorationLayers[i], startX, baselineY, advance, geometryBounds, ignoreAttributes, canvas, assetLoader);
+            DrawTextDecorationLayer(decorationLayers[i], line, advance, geometryBounds, ignoreAttributes, canvas, assetLoader);
         }
     }
 
@@ -3665,6 +3863,11 @@ internal static class SvgSceneTextCompiler
 
     private static IReadOnlyList<TextDecorationLayer> ResolveTextDecorationLayers(SvgTextBase svgTextBase)
     {
+        if (!IsTextVisible(svgTextBase))
+        {
+            return Array.Empty<TextDecorationLayer>();
+        }
+
         var layers = new Stack<TextDecorationLayer>();
         for (SvgElement current = svgTextBase; current is not null; current = current.Parent)
         {
@@ -3799,8 +4002,7 @@ internal static class SvgSceneTextCompiler
 
     private static void DrawTextDecorationLayer(
         TextDecorationLayer layer,
-        float startX,
-        float baselineY,
+        PositionedCodepointPlacement line,
         float advance,
         SKRect geometryBounds,
         DrawAttributes ignoreAttributes,
@@ -3826,7 +4028,13 @@ internal static class SvgSceneTextCompiler
             return;
         }
 
-        DrawLinearDecorationKinds(layer.Decorations, startX, baselineY, advance, metricsPaint, metrics, fillPaint, strokePaint, canvas);
+        if (line.RotationDegrees != 0f)
+        {
+            DrawPositionedDecorationKinds(layer.Decorations, line, 0f, advance, metricsPaint, metrics, fillPaint, strokePaint, canvas);
+            return;
+        }
+
+        DrawLinearDecorationKinds(layer.Decorations, line.Point.X, line.Point.Y, advance, metricsPaint, metrics, fillPaint, strokePaint, canvas);
     }
 
     private static void DrawPositionedTextDecorationLayer(
@@ -4071,9 +4279,7 @@ internal static class SvgSceneTextCompiler
         {
             foreach (var child in element.Children)
             {
-                if (child is ISvgNode svgNode &&
-                    child is not ISvgDescriptiveElement &&
-                    child is not NonSvgElement)
+                if (child is ISvgNode svgNode && IsTextContent(svgNode))
                 {
                     yield return svgNode;
                 }
@@ -4083,14 +4289,32 @@ internal static class SvgSceneTextCompiler
         {
             foreach (var node in element.Nodes)
             {
-                if (node is NonSvgElement)
+                //was previously: only NonSvgElement was left out here, so the text of a title or a script was drawn
+                if (IsTextContent(node))
                 {
-                    continue;
+                    yield return node;
                 }
-
-                yield return node;
             }
         }
+    }
+
+    // SVG 1.1, 1.6: only text content elements put text on the canvas, and an a element inside one of them. The text
+    // of others, such as title, metadata, script or animate, is not drawn. An element the parser does not know is read
+    // as a tspan: altGlyph is one, and so is style, which is no text.
+    private static bool IsTextContent(ISvgNode node)
+    {
+        // Vendoring change: SvgElement.ElementName is internal to CodeBrix.SvgParse, see SvgParseInternalsShim.cs.
+        return node is not SvgElement or SvgTextBase or SvgAnchor ||
+               (node is SvgUnknownElement unknown && SvgParseInternals.GetElementName(unknown) is not "style");
+    }
+
+    // What a tref names gives all its character data, "including character data enclosed within additional markup"
+    // (SVG 1.1, 10.6).
+    private static IEnumerable<ISvgNode> GetReferencedNodes(SvgElement element)
+    {
+        return element.Nodes is { Count: > 0 } nodes
+            ? nodes.Where(static node => node is not NonSvgElement)
+            : element.Children.Where(static child => child is not (ISvgDescriptiveElement or NonSvgElement)).OfType<ISvgNode>();
     }
 
     private static bool TryDrawSequentialTextRuns(
@@ -4120,15 +4344,19 @@ internal static class SvgSceneTextCompiler
         }
 
         ApplyInitialSequentialOffsets(svgTextBase, viewport, ref currentX, ref currentY);
-        var totalAdvance = MeasureSequentialTextRuns(runs, geometryBounds, assetLoader);
+        runs = SplitSpacedCursiveRuns(runs);
+        var totalAdvance = MeasureSequentialTextRuns(runs, geometryBounds, assetLoader, out var runAdvances);
         var isVertical = IsVerticalWritingMode(svgTextBase);
-        var inlineOrigin = ApplyTextAnchor(svgTextBase, isVertical ? currentY : currentX, geometryBounds, totalAdvance);
+        var inlineOrigin = ApplyTextAnchor(runs[0].StyleSource, isVertical ? currentY : currentX, geometryBounds, totalAdvance); //was previously: svgTextBase; the first character of a chunk decides
         var drawX = isVertical ? currentX : inlineOrigin;
         var drawY = isVertical ? inlineOrigin : currentY;
 
         for (var i = 0; i < runs.Count; i++)
         {
-            DrawTextStringAlignedLeft(runs[i].StyleSource, runs[i].Text, ref drawX, ref drawY, geometryBounds, ignoreAttributes, canvas, assetLoader);
+            var runX = drawX;
+            var runY = drawY;
+            DrawTextStringAlignedLeft(runs[i].StyleSource, runs[i].Text, ref runX, ref runY, geometryBounds, ignoreAttributes, canvas, assetLoader);
+            ApplyInlineAdvance(svgTextBase, ref drawX, ref drawY, runAdvances[i]);
         }
 
         if (isVertical)
@@ -4170,17 +4398,18 @@ internal static class SvgSceneTextCompiler
         }
 
         ApplyInitialSequentialOffsets(svgTextBase, viewport, ref currentX, ref currentY);
-        var totalAdvance = MeasureSequentialTextRuns(runs, viewport, assetLoader);
+        runs = SplitSpacedCursiveRuns(runs);
+        var totalAdvance = MeasureSequentialTextRuns(runs, viewport, assetLoader, out var runAdvances);
         var isVertical = IsVerticalWritingMode(svgTextBase);
-        var inlineOrigin = ApplyTextAnchor(svgTextBase, isVertical ? currentY : currentX, viewport, totalAdvance);
+        var inlineOrigin = ApplyTextAnchor(runs[0].StyleSource, isVertical ? currentY : currentX, viewport, totalAdvance); //was previously: svgTextBase; the first character of a chunk decides
         var drawX = isVertical ? currentX : inlineOrigin;
         var drawY = isVertical ? inlineOrigin : currentY;
 
         for (var i = 0; i < runs.Count; i++)
         {
-            var runBounds = MeasureTextStringBoundsAlignedLeft(runs[i].StyleSource, runs[i].Text, drawX, drawY, viewport, assetLoader, rotations: null, out var runAdvance);
+            var runBounds = MeasureTextStringBoundsAlignedLeft(runs[i].StyleSource, runs[i].Text, drawX, drawY, viewport, assetLoader, rotations: null, out _);
             UnionBounds(ref bounds, runBounds);
-            ApplyInlineAdvance(runs[i].StyleSource, ref drawX, ref drawY, runAdvance);
+            ApplyInlineAdvance(svgTextBase, ref drawX, ref drawY, runAdvances[i]);
         }
 
         if (isVertical)
@@ -4214,7 +4443,7 @@ internal static class SvgSceneTextCompiler
         }
 
         ApplyInitialSequentialOffsets(svgTextBase, viewport, ref currentX, ref currentY);
-        var inlineOrigin = ApplyTextAnchor(svgTextBase, currentX, geometryBounds, totalAdvance);
+        var inlineOrigin = ApplyTextAnchor(runs[0].StyleSource, currentX, geometryBounds, totalAdvance); //was previously: svgTextBase; the first character of a chunk decides
         var drawX = inlineOrigin;
         var drawY = currentY;
 
@@ -4228,7 +4457,7 @@ internal static class SvgSceneTextCompiler
             var absolutePoints = OffsetPoints(segments[i].Points, drawX, drawY);
             var textBlob = SKTextBlob.CreatePositionedGlyphs(segments[i].Glyphs, absolutePoints);
 
-            if (SvgScenePaintingService.IsValidFill(segments[i].StyleSource))
+            if (IsFillDrawn(segments[i].StyleSource))
             {
                 var fillPaint = SvgScenePaintingService.GetFillPaint(segments[i].StyleSource, geometryBounds, assetLoader, ignoreAttributes);
                 if (fillPaint is not null)
@@ -4239,7 +4468,7 @@ internal static class SvgSceneTextCompiler
                 }
             }
 
-            if (SvgScenePaintingService.IsValidStroke(segments[i].StyleSource, geometryBounds))
+            if (IsStrokeDrawn(segments[i].StyleSource, geometryBounds))
             {
                 var strokePaint = SvgScenePaintingService.GetStrokePaint(segments[i].StyleSource, geometryBounds, assetLoader, ignoreAttributes);
                 if (strokePaint is not null)
@@ -4271,7 +4500,7 @@ internal static class SvgSceneTextCompiler
         }
 
         ApplyInitialSequentialOffsets(svgTextBase, viewport, ref currentX, ref currentY);
-        var inlineOrigin = ApplyTextAnchor(svgTextBase, currentX, viewport, totalAdvance);
+        var inlineOrigin = ApplyTextAnchor(runs[0].StyleSource, currentX, viewport, totalAdvance); //was previously: svgTextBase; the first character of a chunk decides
         var runBounds = MeasureTextStringBoundsAlignedLeft(runs[0].StyleSource, combinedText, inlineOrigin, currentY, viewport, assetLoader, rotations: null, out _);
         UnionBounds(ref bounds, runBounds);
         currentX = inlineOrigin + totalAdvance;
@@ -4331,20 +4560,15 @@ internal static class SvgSceneTextCompiler
 
         var shapingPaint = CreateTextMetricsPaint(runs[0].StyleSource, geometryBounds);
         shapingPaint.TextAlign = SKTextAlign.Left;
-        var baseDirection = IsRightToLeft(svgTextBase) ? -1 : 1;
-        var bidiRuns = CreateLogicalBidiRuns(combinedText, baseDirection);
-        if (bidiRuns.Count == 0)
-        {
-            return false;
-        }
 
-        var visualRuns = baseDirection == -1
-            ? bidiRuns.AsEnumerable().Reverse()
-            : bidiRuns;
-        foreach (var bidiRun in visualRuns)
+        //was previously: the runs of one direction from left to right, or all of them reversed, so a number after
+        // right-to-left text stood on its wrong side
+        var letters = SplitCodepoints(combinedText);
+        foreach (var (start, count, isRightToLeft) in GetVisualLetterRuns(letters, IsRightToLeft(svgTextBase)))
         {
-            var bidiText = combinedText.Substring(bidiRun.StartCharIndex, bidiRun.Length);
-            if (!glyphRunResolver.TryShapeGlyphRun(bidiText, shapingPaint, bidiRun.Direction == -1, out var shapedRun) ||
+            var bidiStart = letters.Take(start).Sum(static letter => letter.Length);
+            var bidiText = string.Concat(letters.GetRange(start, count));
+            if (!glyphRunResolver.TryShapeGlyphRun(bidiText, shapingPaint, isRightToLeft, out var shapedRun) ||
                 shapedRun.Glyphs.Length == 0 ||
                 shapedRun.Points.Length != shapedRun.Glyphs.Length ||
                 shapedRun.Clusters.Length != shapedRun.Glyphs.Length)
@@ -4354,7 +4578,7 @@ internal static class SvgSceneTextCompiler
 
             for (var i = 0; i < shapedRun.Glyphs.Length; i++)
             {
-                var cluster = bidiRun.StartCharIndex + shapedRun.Clusters[i];
+                var cluster = bidiStart + shapedRun.Clusters[i];
                 var runIndex = GetSequentialRunIndex(runEndIndices, cluster);
                 if (currentSegmentRunIndex != runIndex || currentSegmentGlyphs is null || currentSegmentPoints is null)
                 {
@@ -4377,45 +4601,6 @@ internal static class SvgSceneTextCompiler
         }
 
         return segments.Any(static segment => segment.Glyphs.Length > 0);
-    }
-
-    private static List<LogicalBidiRun> CreateLogicalBidiRuns(string text, int baseDirection)
-    {
-        var codepoints = SplitCodepoints(text);
-        if (codepoints.Count == 0)
-        {
-            return new List<LogicalBidiRun>();
-        }
-
-        var charOffsets = new int[codepoints.Count + 1];
-        var charIndex = 0;
-        for (var i = 0; i < codepoints.Count; i++)
-        {
-            charOffsets[i] = charIndex;
-            charIndex += codepoints[i].Length;
-        }
-
-        charOffsets[codepoints.Count] = text.Length;
-        var directions = ResolveBidiDirections(codepoints, baseDirection);
-        var runs = new List<LogicalBidiRun>();
-        var currentStart = 0;
-        var currentDirection = directions[0];
-        for (var i = 1; i < directions.Length; i++)
-        {
-            if (directions[i] == currentDirection)
-            {
-                continue;
-            }
-
-            var startCharIndex = charOffsets[currentStart];
-            var endCharIndex = charOffsets[i];
-            runs.Add(new LogicalBidiRun(startCharIndex, endCharIndex - startCharIndex, currentDirection));
-            currentStart = i;
-            currentDirection = directions[i];
-        }
-
-        runs.Add(new LogicalBidiRun(charOffsets[currentStart], charOffsets[codepoints.Count] - charOffsets[currentStart], currentDirection));
-        return runs;
     }
 
     private static bool CanUseShapedSequentialRuns(IReadOnlyList<SequentialTextRun> runs, SKRect geometryBounds)
@@ -4595,7 +4780,7 @@ internal static class SvgSceneTextCompiler
                         styleSource,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(styleSource, contentNodeList, nodeIndex));
                     if (!string.IsNullOrEmpty(text))
                     {
                         if (previousEndedWithSpace &&
@@ -4622,18 +4807,19 @@ internal static class SvgSceneTextCompiler
         return true;
     }
 
-    private static bool TryCollectTextPathRuns(SvgTextPath svgTextPath, SKRect viewport, out List<TextPathRun> runs)
+    private static bool TryCollectTextPathRuns(SvgTextPath svgTextPath, bool trimLeadingWhitespaceAtStart, SKRect viewport, bool textReferencesEnabled, out List<TextPathRun> runs)
     {
         runs = new List<TextPathRun>();
-        var trimLeadingWhitespace = true;
+        var trimLeadingWhitespace = trimLeadingWhitespaceAtStart; //was previously: true, so a space between the text before the path and the text on it was lost
         var previousEndedWithSpace = false;
-        return TryCollectTextPathRuns(GetContentNodes(svgTextPath), svgTextPath, viewport, runs, ref trimLeadingWhitespace, ref previousEndedWithSpace) && runs.Count > 0;
+        return TryCollectTextPathRuns(GetContentNodes(svgTextPath), svgTextPath, viewport, textReferencesEnabled, runs, ref trimLeadingWhitespace, ref previousEndedWithSpace) && runs.Count > 0;
     }
 
     private static bool TryCollectTextPathRuns(
         IEnumerable<ISvgNode> contentNodes,
         SvgTextBase styleSource,
         SKRect viewport,
+        bool textReferencesEnabled,
         List<TextPathRun> runs,
         ref bool trimLeadingWhitespace,
         ref bool previousEndedWithSpace)
@@ -4650,7 +4836,7 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    if (!TryCollectTextPathRuns(GetContentNodes(svgAnchor), CreateAnchorTextStyleSource(svgAnchor), viewport, runs, ref trimLeadingWhitespace, ref previousEndedWithSpace))
+                    if (!TryCollectTextPathRuns(GetContentNodes(svgAnchor), CreateAnchorTextStyleSource(svgAnchor), viewport, textReferencesEnabled, runs, ref trimLeadingWhitespace, ref previousEndedWithSpace))
                     {
                         return false;
                     }
@@ -4663,28 +4849,17 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                    if (svgTextSpan.X.Count > 0 || svgTextSpan.Y.Count > 0)
-                    {
-                        return false;
-                    }
-
                     var firstRunIndex = runs.Count;
                     var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
                     var childPreviousEndedWithSpace = false;
-                    if (!TryCollectTextPathRuns(GetContentNodes(svgTextSpan), svgTextSpan, viewport, runs, ref childTrimLeadingWhitespace, ref childPreviousEndedWithSpace))
+                    if (!TryCollectTextPathRuns(GetContentNodes(svgTextSpan), svgTextSpan, viewport, textReferencesEnabled, runs, ref childTrimLeadingWhitespace, ref childPreviousEndedWithSpace))
                     {
                         return false;
                     }
 
                     if (runs.Count > firstRunIndex)
                     {
-                        var dx = GetTextPathRunOffset(svgTextSpan.Dx, UnitRenderingType.HorizontalOffset, svgTextSpan, viewport);
-                        var dy = GetTextPathRunOffset(svgTextSpan.Dy, UnitRenderingType.VerticalOffset, svgTextSpan, viewport);
-                        runs[firstRunIndex] = runs[firstRunIndex] with
-                        {
-                            Dx = runs[firstRunIndex].Dx + dx,
-                            Dy = runs[firstRunIndex].Dy + dy
-                        };
+                        ApplyTextPathPositions(svgTextSpan, runs, firstRunIndex, viewport);
 
                         trimLeadingWhitespace = false;
                         previousEndedWithSpace = childPreviousEndedWithSpace;
@@ -4693,8 +4868,23 @@ internal static class SvgSceneTextCompiler
                     break;
 
                 case SvgTextPath:
-                case SvgTextRef:
-                    return false;
+                    // Only text may contain a textPath (SVG 1.1, 10.13.2): the inner one is left out.
+                    //was previously: nothing of the outer one was drawn either
+                    break;
+
+                case SvgTextRef svgTextRef:
+                    //was previously: nothing of the textPath was drawn
+                    if (CanRenderTextSubtree(svgTextRef) &&
+                        textReferencesEnabled &&
+                        TryResolveTextReferenceContent(svgTextRef, out var referencedText) &&
+                        PrepareResolvedContent(svgTextRef, referencedText, trimLeadingWhitespace, previousEndedWithSpace) is { Length: > 0 } preparedReferencedText)
+                    {
+                        runs.Add(new TextPathRun(svgTextRef, preparedReferencedText));
+                        trimLeadingWhitespace = false;
+                        previousEndedWithSpace = preparedReferencedText.EndsWith(" ", StringComparison.Ordinal);
+                    }
+
+                    break;
 
                 case not SvgTextBase:
                     if (string.IsNullOrEmpty(node.Content))
@@ -4706,7 +4896,7 @@ internal static class SvgSceneTextCompiler
                         styleSource,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(styleSource, contentNodeList, nodeIndex));
                     if (!string.IsNullOrEmpty(text))
                     {
                         if (previousEndedWithSpace &&
@@ -4718,7 +4908,7 @@ internal static class SvgSceneTextCompiler
 
                         if (!string.IsNullOrEmpty(text))
                         {
-                            runs.Add(new TextPathRun(styleSource, text!, 0f, 0f));
+                            runs.Add(new TextPathRun(styleSource, text!));
                             trimLeadingWhitespace = false;
                             previousEndedWithSpace = text.EndsWith(" ", StringComparison.Ordinal);
                         }
@@ -4731,11 +4921,43 @@ internal static class SvgSceneTextCompiler
         return true;
     }
 
-    private static float GetTextPathRunOffset(SvgUnitCollection values, UnitRenderingType renderingType, SvgTextBase svgTextBase, SKRect viewport)
+    // SVG 1.1, 10.13.3: x of a tspan on a path (y in vertical text) is a new absolute offset along the path, the other
+    // of the two is ignored. The values of the lists belong to one character each, and the innermost element that has
+    // a value for a character decides.
+    //was previously: with x or y on a tspan nothing of the textPath was drawn, and of dx and dy only the first value counted
+    private static void ApplyTextPathPositions(SvgTextSpan svgTextSpan, List<TextPathRun> runs, int firstRunIndex, SKRect viewport)
     {
-        return values.Count > 0
-            ? values[0].ToDeviceValue(renderingType, svgTextBase, viewport)
-            : 0f;
+        var isVertical = IsVerticalWritingMode(svgTextSpan);
+        var offsets = isVertical ? svgTextSpan.Y : svgTextSpan.X;
+        var offsetType = isVertical ? UnitRenderingType.VerticalOffset : UnitRenderingType.HorizontalOffset;
+        var count = Math.Max(offsets.Count, Math.Max(svgTextSpan.Dx.Count, svgTextSpan.Dy.Count));
+        for (var i = 0; i < count && firstRunIndex + i < runs.Count; i++)
+        {
+            var run = runs[firstRunIndex + i];
+            if (count > 1)
+            {
+                // The character gets a run of its own.
+                var codepoints = SplitCodepoints(run.Text);
+                if (codepoints.Count > 1)
+                {
+                    var rest = string.Concat(codepoints.Skip(1));
+                    runs.Insert(firstRunIndex + i + 1, new TextPathRun(run.StyleSource, rest, FirstCharacter: run.FirstCharacter + 1));
+                    run = run with { Text = codepoints[0] };
+                }
+            }
+
+            runs[firstRunIndex + i] = run with
+            {
+                Offset = run.Offset ?? GetValue(offsets, i, offsetType),
+                Dx = run.Dx ?? GetValue(svgTextSpan.Dx, i, UnitRenderingType.HorizontalOffset),
+                Dy = run.Dy ?? GetValue(svgTextSpan.Dy, i, UnitRenderingType.VerticalOffset)
+            };
+        }
+
+        float? GetValue(SvgUnitCollection values, int index, UnitRenderingType renderingType)
+        {
+            return index < values.Count ? values[index].ToDeviceValue(renderingType, svgTextSpan, viewport) : null;
+        }
     }
 
     private static bool HasExplicitStartOffset(SvgTextPath svgTextPath)
@@ -4767,10 +4989,11 @@ internal static class SvgSceneTextCompiler
         return 0f;
     }
 
-    private static float MeasureTextPathRunsAdvance(IReadOnlyList<TextPathRun> runs, SKRect geometryBounds, ISvgAssetLoader assetLoader)
+    // The length of the text chunk that begins with the run: up to the next absolute offset.
+    private static float MeasureTextPathRunsAdvance(IReadOnlyList<TextPathRun> runs, SKRect geometryBounds, ISvgAssetLoader assetLoader, int firstRun = 0)
     {
         var totalAdvance = 0f;
-        for (var i = 0; i < runs.Count; i++)
+        for (var i = firstRun; i < runs.Count && (i == firstRun || runs[i].Offset is null); i++)
         {
             totalAdvance += MeasureTextAdvance(runs[i].StyleSource, runs[i].Text, geometryBounds, assetLoader);
         }
@@ -4809,7 +5032,7 @@ internal static class SvgSceneTextCompiler
         bool includeStroke,
         bool includeDecorations)
     {
-        if (includeFill && SvgScenePaintingService.IsValidFill(run.StyleSource))
+        if (includeFill && IsFillDrawn(run.StyleSource))
         {
             var fillPaint = SvgScenePaintingService.GetFillPaint(run.StyleSource, geometryBounds, assetLoader, ignoreAttributes);
             if (fillPaint is not null)
@@ -4818,7 +5041,7 @@ internal static class SvgSceneTextCompiler
             }
         }
 
-        if (includeStroke && SvgScenePaintingService.IsValidStroke(run.StyleSource, geometryBounds))
+        if (includeStroke && IsStrokeDrawn(run.StyleSource, geometryBounds))
         {
             var strokePaint = SvgScenePaintingService.GetStrokePaint(run.StyleSource, geometryBounds, assetLoader, ignoreAttributes);
             if (strokePaint is not null)
@@ -4890,10 +5113,10 @@ internal static class SvgSceneTextCompiler
             return true;
         }
 
-        var fillPaint = SvgScenePaintingService.IsValidFill(run.StyleSource)
+        var fillPaint = IsFillDrawn(run.StyleSource)
             ? RecordPositionedTextPathRunPicture(run, geometryBounds, ignoreAttributes, assetLoader, runBounds, includeFill: true, includeStroke: false, includeDecorations: false)
             : null;
-        var strokePaint = SvgScenePaintingService.IsValidStroke(run.StyleSource, geometryBounds)
+        var strokePaint = IsStrokeDrawn(run.StyleSource, geometryBounds)
             ? RecordPositionedTextPathRunPicture(run, geometryBounds, ignoreAttributes, assetLoader, runBounds, includeFill: false, includeStroke: true, includeDecorations: false)
             : null;
 
@@ -5154,10 +5377,15 @@ internal static class SvgSceneTextCompiler
         for (var i = 0; i < runs.Count; i++)
         {
             var run = runs[i];
-            currentOffset += run.Dx;
-            currentVOffset += run.Dy;
+            if (run.Offset is { } offset)
+            {
+                currentOffset = ApplyTextAnchor(run.StyleSource, offset, geometryBounds, MeasureTextPathRunsAdvance(runs, geometryBounds, assetLoader, i));
+            }
 
-            if (TryCreateTextPathCodepointPlacements(run.StyleSource, run.Text, currentOffset, currentVOffset, pathSamples, viewport, geometryBounds, assetLoader, out var renderedText, out var placements, out var advance))
+            currentOffset += run.Dx ?? 0f;
+            currentVOffset += run.Dy ?? 0f;
+
+            if (TryCreateTextPathCodepointPlacements(run.StyleSource, run.Text, run.FirstCharacter, currentOffset, currentVOffset, pathSamples, viewport, geometryBounds, assetLoader, out var renderedText, out var placements, out var advance))
             {
                 positionedRuns.Add(new PositionedTextPathRun(run.StyleSource, renderedText, placements));
             }
@@ -5204,6 +5432,7 @@ internal static class SvgSceneTextCompiler
     private static bool TryCreateTextPathCodepointPlacements(
         SvgTextBase svgTextBase,
         string text,
+        int firstCharacter,
         float startOffset,
         float baseVOffset,
         IReadOnlyList<PathSample> pathSamples,
@@ -5223,6 +5452,10 @@ internal static class SvgSceneTextCompiler
             return false;
         }
 
+        // The letters stand on the path one by one, in the order of the line and in the forms they have in the word.
+        //was previously: in the order of the text and in their isolated forms
+        var rotations = GetPositionedRotations(svgTextBase, firstCharacter + SplitCodepoints(text).Count)?[firstCharacter..];
+        text = ToSeparateLetters(text, IsRightToLeft(svgTextBase), string.Empty, string.Empty, ref rotations);
         var codepoints = SplitCodepoints(text);
         if (codepoints.Count == 0)
         {
@@ -5239,13 +5472,13 @@ internal static class SvgSceneTextCompiler
                 continue;
             }
 
-            var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds, naturalAdvances[i]);
+            var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds);
             if (SupportsLetterSpacing(codepoints[i]))
             {
                 naturalLength += letterSpacing;
             }
 
-            var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds, naturalAdvances[i]);
+            var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds);
             if (IsWhitespaceCodepoint(codepoints[i]))
             {
                 naturalLength += wordSpacing;
@@ -5276,7 +5509,6 @@ internal static class SvgSceneTextCompiler
             }
         }
 
-        var rotations = GetPositionedRotations(svgTextBase, codepoints.Count);
         var currentOffset = startOffset;
         var currentVOffset = baseVOffset + GetBaselineShift(svgTextBase, viewport);
         var pathLength = pathSamples[pathSamples.Count - 1].Distance;
@@ -5296,13 +5528,13 @@ internal static class SvgSceneTextCompiler
             var wordSpacing = 0f;
             if (i < codepoints.Count - 1)
             {
-                letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds, naturalAdvances[i]);
+                letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds);
                 if (!SupportsLetterSpacing(codepoints[i]))
                 {
                     letterSpacing = 0f;
                 }
 
-                wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds, naturalAdvances[i]);
+                wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds);
                 if (!IsWhitespaceCodepoint(codepoints[i]))
                 {
                     wordSpacing = 0f;
@@ -5315,7 +5547,9 @@ internal static class SvgSceneTextCompiler
                 clusterAdvance += extraGapAdvance;
             }
 
-            var glyphMidOffset = currentOffset + (glyphAdvance * 0.5f);
+            // The spacing after a glyph is a part of its advance, whose middle is set on the path.
+            var placedAdvance = glyphAdvance + letterSpacing + wordSpacing; //was previously: glyphAdvance
+            var glyphMidOffset = currentOffset + (placedAdvance * 0.5f);
             if (glyphMidOffset <= 0f)
             {
                 currentOffset += clusterAdvance;
@@ -5333,13 +5567,31 @@ internal static class SvgSceneTextCompiler
             }
 
             var angleDegrees = (float)(Math.Atan2(tangent.Y, tangent.X) * 180d / Math.PI);
-            var finalAngleDegrees = angleDegrees + GetCodepointRotationDegrees(svgTextBase, codepoints[i], rotations, i);
+
+            // The line of vertical text runs along the path as it otherwise runs down, so sideways glyphs stand
+            // on the path like those of horizontal text.
+            //was previously: turned by the vertical orientation in addition to the direction of the path
+            var finalAngleDegrees = angleDegrees + GetCodepointRotationDegrees(svgTextBase, codepoints[i], rotations, i) -
+                                    (IsVerticalWritingMode(svgTextBase) ? 90f : 0f);
             var finalAngleRadians = finalAngleDegrees * ((float)Math.PI / 180f);
             var baselineDirection = new SKPoint((float)Math.Cos(finalAngleRadians), (float)Math.Sin(finalAngleRadians));
             var baselineNormal = new SKPoint(-baselineDirection.Y, baselineDirection.X);
             var point = new SKPoint(
-                rawPoint.X + (baselineNormal.X * currentVOffset) - (baselineDirection.X * glyphAdvance * 0.5f),
-                rawPoint.Y + (baselineNormal.Y * currentVOffset) - (baselineDirection.Y * glyphAdvance * 0.5f));
+                rawPoint.X + (baselineNormal.X * currentVOffset) - (baselineDirection.X * placedAdvance * 0.5f),
+                rawPoint.Y + (baselineNormal.Y * currentVOffset) - (baselineDirection.Y * placedAdvance * 0.5f));
+            if (IsVerticalWritingMode(svgTextBase))
+            {
+                // The place in the cell, in a frame whose y axis is the direction of the path.
+                GetVerticalCell(svgTextBase, codepoints[i], geometryBounds, assetLoader, out var cellOffset, out _);
+                var frameRadians = (angleDegrees - 90f) * (float)Math.PI / 180f;
+                var fromMiddle = RotatePoint(
+                    new SKPoint(cellOffset.X - currentVOffset, cellOffset.Y - (placedAdvance * 0.5f)),
+                    new SKPoint(0f, 0f),
+                    (float)Math.Cos(frameRadians),
+                    (float)Math.Sin(frameRadians));
+                point = new SKPoint(rawPoint.X + fromMiddle.X, rawPoint.Y + fromMiddle.Y);
+            }
+
             visiblePlacements.Add(new PositionedCodepointPlacement(
                 point,
                 finalAngleDegrees,
@@ -5697,17 +5949,16 @@ internal static class SvgSceneTextCompiler
             return 0f;
         }
 
+        var pathLength = transformedPathLength > 0f ? transformedPathLength : EstimatePathLength(skPath);
         if (IsPercentageStartOffset(svgTextPath, startOffset))
         {
-            var pathLength = svgPath is { PathLength: > 0f }
-                ? svgPath.PathLength
-                : transformedPathLength > 0f
-                    ? transformedPathLength
-                    : EstimatePathLength(skPath);
-            return pathLength * (startOffset.Value / 100f);
+            return pathLength * (startOffset.Value / 100f); //was previously: a part of the pathLength attribute when there is one, in the units of the author
         }
 
-        return startOffset.ToDeviceValue(UnitRenderingType.Other, svgTextPath, viewport);
+        // A distance along a path with a pathLength is in the units of that length (SVG 1.1, 8.2).
+        //was previously: taken as it is
+        var distance = startOffset.ToDeviceValue(UnitRenderingType.Other, svgTextPath, viewport);
+        return svgPath is { PathLength: > 0f } ? distance * (pathLength / svgPath.PathLength) : distance;
     }
 
     private static bool TryResolveTextPathGeometry(
@@ -5852,7 +6103,7 @@ internal static class SvgSceneTextCompiler
                rawStartOffset.TrimEnd().EndsWith("%", StringComparison.Ordinal);
     }
 
-    private static float EstimatePathLength(SKPath path)
+    internal static float EstimatePathLength(SKPath path)
     {
         if (path.Commands is null || path.Commands.Count == 0)
         {
@@ -5999,6 +6250,31 @@ internal static class SvgSceneTextCompiler
             appendSample(new SKPoint(
                 (parameters.CosPhi * parameters.Rx * cosTheta) - (parameters.SinPhi * parameters.Ry * sinTheta) + parameters.Center.X,
                 (parameters.SinPhi * parameters.Rx * cosTheta) + (parameters.CosPhi * parameters.Ry * sinTheta) + parameters.Center.Y));
+        }
+    }
+
+    // The directions of an arc at its two ends, in the length of its radii.
+    internal static bool TryGetArcTangents(SKPoint start, SKPoint end, ArcToPathCommand arc, out SKPoint startTangent, out SKPoint endTangent)
+    {
+        startTangent = default;
+        endTangent = default;
+        if (!TryGetArcParameters(start, end, arc.Rx, arc.Ry, arc.XAxisRotate, arc.LargeArc, arc.Sweep, out var parameters))
+        {
+            return false;
+        }
+
+        startTangent = GetTangent(parameters.StartAngle);
+        endTangent = GetTangent(parameters.StartAngle + parameters.DeltaAngle);
+        return true;
+
+        SKPoint GetTangent(float angle)
+        {
+            var direction = Math.Sign(parameters.DeltaAngle);
+            var x = -parameters.Rx * Math.Sin(angle) * direction;
+            var y = parameters.Ry * Math.Cos(angle) * direction;
+            return new SKPoint(
+                (float)((parameters.CosPhi * x) - (parameters.SinPhi * y)),
+                (float)((parameters.SinPhi * x) + (parameters.CosPhi * y)));
         }
     }
 
@@ -6332,8 +6608,27 @@ internal static class SvgSceneTextCompiler
 
     private static bool CanRenderTextSubtree(SvgElement svgElement, DrawAttributes ignoreAttributes)
     {
+        // Hidden text takes its place in the line, and a part of it may be visible again (SVG 1.1, 11.5).
+        //was previously: MaskingService.CanDraw, so hidden text was left out of the layout as well
         return HasFeatures(svgElement, ignoreAttributes) &&
-               (svgElement is not SvgVisualElement visualElement || MaskingService.CanDraw(visualElement, ignoreAttributes));
+               (svgElement is SvgVisualElement visualElement
+                   ? MaskingService.IsDisplayRendered(visualElement, ignoreAttributes)
+                   : ignoreAttributes.HasFlag(DrawAttributes.Display) || !SvgService.IsDisplayNone(svgElement)); //was previously: true, so an a element with display="none" was drawn
+    }
+
+    private static bool IsTextVisible(SvgTextBase svgTextBase)
+    {
+        return MaskingService.IsVisible(svgTextBase, DrawAttributes.None);
+    }
+
+    private static bool IsFillDrawn(SvgTextBase svgTextBase)
+    {
+        return IsTextVisible(svgTextBase) && SvgScenePaintingService.IsValidFill(svgTextBase);
+    }
+
+    private static bool IsStrokeDrawn(SvgTextBase svgTextBase, SKRect geometryBounds)
+    {
+        return IsTextVisible(svgTextBase) && SvgScenePaintingService.IsValidStroke(svgTextBase, geometryBounds);
     }
 
     private readonly record struct ArcParameters(
@@ -6459,12 +6754,12 @@ internal static class SvgSceneTextCompiler
                spacing.Value != 0f;
     }
 
-    private static float ResolveSpacingValue(SvgTextBase svgTextBase, SvgUnit spacing, SKRect geometryBounds, float clusterAdvance)
+    private static float ResolveSpacingValue(SvgTextBase svgTextBase, SvgUnit spacing, SKRect geometryBounds)
     {
         return spacing == SvgUnit.None || spacing == SvgUnit.Empty
             ? 0f
             : spacing.Type == SvgUnitType.Percentage
-                ? clusterAdvance * (spacing.Value / 100f)
+                ? TransformsService.GetFontSize(svgTextBase) * (spacing.Value / 100f) //was previously: a part of the advance of each glyph
                 : spacing.ToDeviceValue(UnitRenderingType.Horizontal, svgTextBase, geometryBounds);
     }
 
@@ -6582,6 +6877,24 @@ internal static class SvgSceneTextCompiler
             previousAdvance += codepointAdvance;
         }
 
+        // The kerning of a pair moves the second glyph, so it belongs to the advance of the first one.
+        //was previously: it was in the advance of the second one, and moved the glyph after the pair
+        for (var i = 1; i < codepoints.Count; i++)
+        {
+            if (IsWhitespaceCodepoint(codepoints[i]) || IsRightToLeftCodepoint(char.ConvertToUtf32(codepoints[i], 0)))
+            {
+                continue;
+            }
+
+            var ownAdvance = MeasureNaturalTextAdvance(svgTextBase, codepoints[i], geometryBounds, assetLoader);
+            var kerning = advances[i] - ownAdvance;
+            if (ownAdvance > 0f && advances[i] > 0f && advances[i - 1] + kerning > 0f)
+            {
+                advances[i - 1] += kerning;
+                advances[i] = ownAdvance;
+            }
+        }
+
         return advances;
     }
 
@@ -6658,7 +6971,7 @@ internal static class SvgSceneTextCompiler
 
     private static bool TryCreateAlignedCodepointPlacements(
         SvgTextBase svgTextBase,
-        string text,
+        ref string text,
         float anchorX,
         float anchorY,
         SKRect geometryBounds,
@@ -6677,7 +6990,13 @@ internal static class SvgSceneTextCompiler
             return false;
         }
 
-        var codepoints = SplitCodepoints(text);
+        // textLength moves each letter by itself: from here on in the order of the line, and in the form it has in the word.
+        //was previously: in the order of the text and in the isolated forms
+        var rotations = explicitRotations ?? GetPositionedRotations(svgTextBase, SplitCodepoints(text).Count);
+        var letters = explicitRotations is null && HasOwnTextLengthAdjustment(svgTextBase)
+            ? ToSeparateLetters(text, IsRightToLeft(svgTextBase), string.Empty, string.Empty, ref rotations)
+            : text;
+        var codepoints = SplitCodepoints(letters);
         if (codepoints.Count == 0)
         {
             return false;
@@ -6692,13 +7011,13 @@ internal static class SvgSceneTextCompiler
             naturalLength += naturalAdvances[i];
             if (i < codepoints.Count - 1)
             {
-                var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds, naturalAdvances[i]);
+                var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds);
                 if (SupportsLetterSpacing(codepoints[i]))
                 {
                     naturalLength += letterSpacing;
                 }
 
-                var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds, naturalAdvances[i]);
+                var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds);
                 if (IsWhitespaceCodepoint(codepoints[i]))
                 {
                     naturalLength += wordSpacing;
@@ -6739,7 +7058,6 @@ internal static class SvgSceneTextCompiler
             }
         }
 
-        var rotations = explicitRotations ?? GetPositionedRotations(svgTextBase, codepoints.Count);
         var currentX = anchorX;
         var currentY = anchorY;
         if (isVertical)
@@ -6755,8 +7073,14 @@ internal static class SvgSceneTextCompiler
         placements = new PositionedCodepointPlacement[codepoints.Count];
         for (var i = 0; i < codepoints.Count; i++)
         {
+            var glyphOffset = new SKPoint(0f, 0f);
+            if (isVertical)
+            {
+                GetVerticalCell(svgTextBase, codepoints[i], geometryBounds, assetLoader, out glyphOffset, out _);
+            }
+
             placements[i] = new PositionedCodepointPlacement(
-                new SKPoint(currentX, currentY),
+                new SKPoint(currentX + glyphOffset.X, currentY + glyphOffset.Y),
                 GetCodepointRotationDegrees(svgTextBase, codepoints[i], rotations, i),
                 glyphScaleX,
                 scaleRunFromStart ? scaleOriginX : currentX);
@@ -6767,7 +7091,7 @@ internal static class SvgSceneTextCompiler
             }
 
             var clusterAdvance = naturalAdvances[i];
-            var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds, naturalAdvances[i]);
+            var letterSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.LetterSpacing, geometryBounds);
             if (SupportsLetterSpacing(codepoints[i]))
             {
                 clusterAdvance += letterSpacing;
@@ -6777,7 +7101,7 @@ internal static class SvgSceneTextCompiler
                 }
             }
 
-            var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds, naturalAdvances[i]);
+            var wordSpacing = ResolveSpacingValue(svgTextBase, svgTextBase.WordSpacing, geometryBounds);
             if (IsWhitespaceCodepoint(codepoints[i]))
             {
                 clusterAdvance += wordSpacing;
@@ -6791,21 +7115,169 @@ internal static class SvgSceneTextCompiler
             ApplyInlineAdvance(svgTextBase, ref currentX, ref currentY, clusterAdvance);
         }
 
+        text = letters;
         return true;
+    }
+
+    // <summary>
+    // Spacing puts each letter in its own place, which the joined letters of Arabic and its relatives cannot have.
+    // A run with such letters is cut into its words, in the order they stand in the line, so that each word is
+    // shaped as a whole and the spacing comes between the words.
+    // </summary>
+    //was previously: the letters were drawn one by one, not joined and from left to right
+    private static List<SequentialTextRun> SplitSpacedCursiveRuns(List<SequentialTextRun> runs)
+    {
+        if (!runs.Any(static run => NeedsCursiveSplit(run.StyleSource, run.Text)))
+        {
+            return runs;
+        }
+
+        var result = new List<SequentialTextRun>();
+        foreach (var run in runs)
+        {
+            if (!NeedsCursiveSplit(run.StyleSource, run.Text))
+            {
+                result.Add(run);
+                continue;
+            }
+
+            result.AddRange(SplitSpacedCursiveText(run.StyleSource, run.Text).Select(text => new SequentialTextRun(run.StyleSource, text)));
+        }
+
+        return result;
+    }
+
+    private static bool NeedsCursiveSplit(SvgTextBase svgTextBase, string text)
+    {
+        return !IsVerticalWritingMode(svgTextBase) &&
+               !HasOwnTextLengthAdjustment(svgTextBase) &&
+               !HasRotateValues(svgTextBase) &&
+               !HasInheritedRotateValues(svgTextBase) &&
+               ContainsRightToLeftText(text) &&
+               HasEffectiveSpacingAdjustments(svgTextBase, text);
+    }
+
+    private static List<string> SplitSpacedCursiveText(SvgTextBase svgTextBase, string text)
+    {
+        var letters = SplitCodepoints(text);
+        var result = new List<string>();
+        foreach (var (start, count, isRightToLeft) in GetVisualLetterRuns(letters, IsRightToLeft(svgTextBase)))
+        {
+            var bidiText = string.Concat(letters.GetRange(start, count));
+            if (!isRightToLeft)
+            {
+                result.Add(bidiText);
+                continue;
+            }
+
+            var pieces = new List<string>();
+            var builder = new StringBuilder();
+            foreach (var codepoint in SplitCodepoints(bidiText))
+            {
+                if (SupportsLetterSpacing(codepoint))
+                {
+                    if (builder.Length > 0)
+                    {
+                        pieces.Add(builder.ToString());
+                        builder.Clear();
+                    }
+
+                    pieces.Add(codepoint);
+                    continue;
+                }
+
+                builder.Append(codepoint);
+            }
+
+            if (builder.Length > 0)
+            {
+                pieces.Add(builder.ToString());
+            }
+
+            pieces.Reverse();
+            result.AddRange(pieces);
+        }
+
+        return result;
     }
 
     private static float MeasureSequentialTextRuns(
         IReadOnlyList<SequentialTextRun> runs,
         SKRect geometryBounds,
-        ISvgAssetLoader assetLoader)
+        ISvgAssetLoader assetLoader,
+        out float[] runAdvances)
     {
         var totalAdvance = 0f;
+        runAdvances = new float[runs.Count];
         for (var i = 0; i < runs.Count; i++)
         {
-            totalAdvance += MeasureTextAdvance(runs[i].StyleSource, runs[i].Text, geometryBounds, assetLoader);
+            runAdvances[i] = i + 1 < runs.Count
+                ? MeasureRunAdvance(runs[i].StyleSource, runs[i].Text, runs[i + 1].StyleSource, runs[i + 1].Text, geometryBounds, assetLoader)
+                : MeasureRunAdvance(runs[i].StyleSource, runs[i].Text, null, null, geometryBounds, assetLoader);
+            totalAdvance += runAdvances[i];
         }
 
         return totalAdvance;
+    }
+
+    // <summary>
+    // The advance of a run of text in its line: when the text goes on, with the spacing after the last character
+    // and, in the same font, with the kerning between that character and the next one.
+    // </summary>
+    //was previously: the advance of the text by itself, so letter-spacing and kerning ended at each tspan
+    private static float MeasureRunAdvance(
+        SvgTextBase styleSource,
+        string text,
+        SvgTextBase nextStyleSource,
+        string nextText,
+        SKRect geometryBounds,
+        ISvgAssetLoader assetLoader)
+    {
+        var advance = MeasureTextAdvance(styleSource, text, geometryBounds, assetLoader);
+        if (nextStyleSource is null || HasOwnTextLengthAdjustment(styleSource))
+        {
+            return advance;
+        }
+
+        var last = SplitCodepoints(text)[^1];
+        if (SupportsLetterSpacing(last))
+        {
+            advance += ResolveSpacingValue(styleSource, styleSource.LetterSpacing, geometryBounds);
+        }
+
+        if (IsWhitespaceCodepoint(last))
+        {
+            return advance + ResolveSpacingValue(styleSource, styleSource.WordSpacing, geometryBounds);
+        }
+
+        if (IsVerticalWritingMode(styleSource) ||
+            ContainsRightToLeftText(text) ||
+            ContainsRightToLeftText(nextText) ||
+            RequiresSyntheticSmallCaps(styleSource, text) ||
+            RequiresSyntheticSmallCaps(nextStyleSource, nextText) ||
+            !HasCompatibleShapingPaint(CreateTextMetricsPaint(styleSource, geometryBounds), CreateTextMetricsPaint(nextStyleSource, geometryBounds)))
+        {
+            return advance;
+        }
+
+        var next = SplitCodepoints(nextText)[0];
+        return advance +
+               MeasureNaturalTextAdvanceHorizontal(styleSource, last + next, geometryBounds, assetLoader) -
+               MeasureNaturalTextAdvanceHorizontal(styleSource, last, geometryBounds, assetLoader) -
+               MeasureNaturalTextAdvanceHorizontal(styleSource, next, geometryBounds, assetLoader);
+    }
+
+    private static bool ContainsRightToLeftText(string text)
+    {
+        foreach (var codepoint in SplitCodepoints(text))
+        {
+            if (IsRightToLeftCodepoint(char.ConvertToUtf32(codepoint, 0)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static float MeasureTextAdvance(
@@ -6819,7 +7291,7 @@ internal static class SvgSceneTextCompiler
             return verticalAdvance;
         }
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, 0f, 0f, geometryBounds, SKTextAlign.Left, assetLoader, explicitRotations: null, out _, out var totalAdvance))
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, 0f, 0f, geometryBounds, SKTextAlign.Left, assetLoader, explicitRotations: null, out _, out var totalAdvance))
         {
             return totalAdvance;
         }
@@ -6839,7 +7311,8 @@ internal static class SvgSceneTextCompiler
             var totalAdvance = 0f;
             for (var i = 0; i < codepoints.Count; i++)
             {
-                totalAdvance += MeasureNaturalTextAdvanceHorizontal(svgTextBase, codepoints[i], geometryBounds, assetLoader);
+                GetVerticalCell(svgTextBase, codepoints[i], geometryBounds, assetLoader, out _, out var cellAdvance);
+                totalAdvance += cellAdvance;
             }
 
             return totalAdvance;
@@ -6961,7 +7434,7 @@ internal static class SvgSceneTextCompiler
         float[] rotations = null)
     {
         var fillAdvance = 0f;
-        if (SvgScenePaintingService.IsValidFill(svgTextBase))
+        if (IsFillDrawn(svgTextBase))
         {
             var fillPaint = SvgScenePaintingService.GetFillPaint(svgTextBase, geometryBounds, assetLoader, ignoreAttributes);
             if (fillPaint is not null)
@@ -6971,13 +7444,18 @@ internal static class SvgSceneTextCompiler
         }
 
         var strokeAdvance = 0f;
-        if (SvgScenePaintingService.IsValidStroke(svgTextBase, geometryBounds))
+        if (IsStrokeDrawn(svgTextBase, geometryBounds))
         {
             var strokePaint = SvgScenePaintingService.GetStrokePaint(svgTextBase, geometryBounds, assetLoader, ignoreAttributes);
             if (strokePaint is not null)
             {
                 strokeAdvance = DrawTextRunsAlignedLeft(svgTextBase, text, x, y, geometryBounds, strokePaint, canvas, assetLoader, rotations);
             }
+        }
+
+        if (fillAdvance <= 0f && strokeAdvance <= 0f)
+        {
+            _ = MeasureTextStringBoundsAlignedLeft(svgTextBase, text, x, y, geometryBounds, assetLoader, rotations, out fillAdvance);
         }
 
         DrawResolvedTextDecorations(svgTextBase, text, x, y, geometryBounds, ignoreAttributes, canvas, assetLoader, rotations, forceLeftAlign: true);
@@ -7004,7 +7482,7 @@ internal static class SvgSceneTextCompiler
             return verticalAdvance;
         }
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, anchorX, anchorY, geometryBounds, SKTextAlign.Left, assetLoader, rotations, out var placements, out var totalAdvance))
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, anchorX, anchorY, geometryBounds, SKTextAlign.Left, assetLoader, rotations, out var placements, out var totalAdvance))
         {
             _ = DrawCodepointPlacements(svgTextBase, text, placements, geometryBounds, paint, canvas, assetLoader);
             return totalAdvance;
@@ -7080,7 +7558,7 @@ internal static class SvgSceneTextCompiler
             return MeasureVerticalTextRunPlacementsBounds(svgTextBase, verticalPlacements, viewport, assetLoader, out _);
         }
 
-        if (TryCreateAlignedCodepointPlacements(svgTextBase, text, anchorX, anchorY, viewport, SKTextAlign.Left, assetLoader, rotations, out var placements, out var totalAdvance))
+        if (TryCreateAlignedCodepointPlacements(svgTextBase, ref text, anchorX, anchorY, viewport, SKTextAlign.Left, assetLoader, rotations, out var placements, out var totalAdvance))
         {
             advance = totalAdvance;
             return MeasureCodepointPlacementBounds(svgTextBase, text, placements, viewport, assetLoader, out _);
@@ -7269,17 +7747,18 @@ internal static class SvgSceneTextCompiler
             return value;
         }
 
-        var normalizedValue = trimTrailingWhitespace
-            ? (string.IsNullOrWhiteSpace(value)
-                ? value.Trim()
-                : trimLeadingWhitespace
-                    ? value.Trim()
-                    : value.TrimEnd())
-            : trimLeadingWhitespace
-                ? value.TrimStart()
-                : value;
+        //was previously: Trim() and its kin, which took a no-break or an ideographic space away as well
+        if (trimLeadingWhitespace)
+        {
+            value = value.TrimStart(' ');
+        }
 
-        return s_multipleSpaces.Replace(normalizedValue, " ");
+        if (trimTrailingWhitespace)
+        {
+            value = value.TrimEnd(' ');
+        }
+
+        return s_multipleSpaces.Replace(value, " ");
     }
 
     private static string PrepareResolvedContent(SvgTextBase svgTextBase, string value, bool trimLeadingWhitespace, bool previousEndedWithSpace)
@@ -7294,6 +7773,396 @@ internal static class SvgSceneTextCompiler
         }
 
         return prepared;
+    }
+
+    // <summary>
+    // Lays out a whole text element whose parts have positions of their own, by the rules of SVG 1.1, chapter 10.5
+    // and 10.9: every value of x, y, dx, dy and rotate belongs to one character, counted through all descendants,
+    // the innermost element that has a value for it decides, and text-anchor moves whole text chunks, which begin
+    // at each new x or y.
+    // </summary>
+    //was previously: each piece of text was placed and anchored on its own, a list of positions ended at the
+    // first child element, and a baseline-shift was lost where x or y was given
+    private static bool TryPlaceTextRuns(
+        SvgTextBase svgTextBase,
+        ref float currentX,
+        ref float currentY,
+        SKRect viewport,
+        SKRect geometryBounds,
+        ISvgAssetLoader assetLoader,
+        bool trimLeadingWhitespaceAtStart,
+        out List<PlacedTextRun> runs)
+    {
+        runs = new List<PlacedTextRun>();
+        if (svgTextBase.Parent is SvgTextBase || HasTextLengthInSubtree(svgTextBase))
+        {
+            return false;
+        }
+
+        var codepoints = new List<FlattenedTextCodepoint>();
+        var trimLeadingWhitespace = trimLeadingWhitespaceAtStart;
+        var previousEndedWithSpace = false;
+        if (!TryCollectFlattenedTextCodepoints(GetContentNodes(svgTextBase), svgTextBase, codepoints, ref trimLeadingWhitespace, ref previousEndedWithSpace, viewport, assetLoader) ||
+            codepoints.Count == 0)
+        {
+            return false;
+        }
+
+        ApplyExplicitPositionsToFlattenedRange(svgTextBase, codepoints, 0, codepoints.Count, viewport, assetLoader);
+        SplitPositionedMarks(codepoints);
+
+        var isVertical = IsVerticalWritingMode(svgTextBase);
+        var x = currentX;
+        var y = currentY;
+        var index = 0;
+        while (index < codepoints.Count)
+        {
+            // One turn is one text chunk.
+            var chunkStyle = codepoints[index].StyleSource;
+            var firstRun = runs.Count;
+            x = (codepoints[index].X ?? x) + (codepoints[index].Dx ?? 0f);
+            y = (codepoints[index].Y ?? y) + (codepoints[index].Dy ?? 0f);
+            var chunkStart = isVertical ? y : x;
+            var isFirst = true;
+            if (TryPlaceRightToLeftChunk(svgTextBase, codepoints, ref index, ref x, ref y, viewport, geometryBounds, assetLoader, runs))
+            {
+                isFirst = false;
+            }
+
+            while (index < codepoints.Count && (isFirst || (codepoints[index].X is null && codepoints[index].Y is null)))
+            {
+                var styleSource = codepoints[index].StyleSource;
+                if (!isFirst)
+                {
+                    x += codepoints[index].Dx ?? 0f;
+                    y += codepoints[index].Dy ?? 0f;
+                }
+
+                isFirst = false;
+                var start = index;
+                var builder = new StringBuilder();
+                do
+                {
+                    builder.Append(codepoints[index++].Codepoint);
+                }
+                while (index < codepoints.Count &&
+                       ReferenceEquals(codepoints[index].StyleSource, styleSource) &&
+                       codepoints[index].X is null &&
+                       codepoints[index].Y is null &&
+                       (codepoints[index].Dx ?? 0f) == 0f &&
+                       (codepoints[index].Dy ?? 0f) == 0f);
+
+                var text = builder.ToString();
+                float[] rotations = null;
+                for (var i = start; i < index; i++)
+                {
+                    if (codepoints[i].Rotation is { } rotation)
+                    {
+                        rotations ??= new float[index - start];
+                        rotations[i - start] = rotation;
+                    }
+                }
+
+                var baselineShift = GetTotalBaselineShiftVector(styleSource, viewport);
+                runs.Add(new PlacedTextRun(styleSource, text, x + baselineShift.X, y + baselineShift.Y, rotations));
+                var goesOn = index < codepoints.Count && codepoints[index].X is null && codepoints[index].Y is null;
+                var advance = goesOn
+                    ? MeasureRunAdvance(styleSource, text, codepoints[index].StyleSource, codepoints[index].Codepoint, geometryBounds, assetLoader)
+                    : MeasureRunAdvance(styleSource, text, null, null, geometryBounds, assetLoader);
+                ApplyInlineAdvance(svgTextBase, ref x, ref y, advance);
+            }
+
+            var chunkEnd = isVertical ? y : x;
+            var move = ApplyTextAnchor(chunkStyle, chunkStart, geometryBounds, chunkEnd - chunkStart) - chunkStart;
+            for (var i = firstRun; i < runs.Count; i++)
+            {
+                if (isVertical)
+                {
+                    runs[i].Y += move;
+                }
+                else
+                {
+                    runs[i].X += move;
+                }
+            }
+
+            ApplyInlineAdvance(svgTextBase, ref x, ref y, move);
+        }
+
+        currentX = x;
+        currentY = y;
+        return true;
+    }
+
+    // A mark for which a list gives an x or y of its own is drawn there, away from its letter.
+    private static void SplitPositionedMarks(List<FlattenedTextCodepoint> codepoints)
+    {
+        for (var i = codepoints.Count - 1; i >= 0; i--)
+        {
+            if (codepoints[i].Mark is not { } mark)
+            {
+                continue;
+            }
+
+            var letter = codepoints[i];
+            letter.Codepoint = letter.Codepoint.Substring(0, letter.Codepoint.Length - mark.Codepoint.Length);
+            letter.Mark = null;
+            mark.Rotation = letter.Rotation;
+            codepoints.Insert(i + 1, mark);
+        }
+    }
+
+    // <summary>
+    // Places a text chunk with right-to-left letters whose parts are drawn one by one: the parts stand in the order of
+    // the line, and letters that join keep the form they have in the word. Letters of two chunks do not join (SVG 1.1,
+    // 10.7.1). False when the chunk has no such letters or is drawn in one piece; nothing is placed then.
+    // </summary>
+    //was previously: the parts stood from left to right in the order of the text, and letters with a rotation or a
+    // shift of their own had their isolated forms
+    private static bool TryPlaceRightToLeftChunk(
+        SvgTextBase svgTextBase,
+        List<FlattenedTextCodepoint> codepoints,
+        ref int index,
+        ref float x,
+        ref float y,
+        SKRect viewport,
+        SKRect geometryBounds,
+        ISvgAssetLoader assetLoader,
+        List<PlacedTextRun> runs)
+    {
+        // One chunk, cut where the style changes or a character is moved.
+        var first = index;
+        var end = index + 1;
+        var cuts = new List<int> { index };
+        while (end < codepoints.Count && codepoints[end].X is null && codepoints[end].Y is null)
+        {
+            if (!ReferenceEquals(codepoints[end].StyleSource, codepoints[end - 1].StyleSource) ||
+                (codepoints[end].Dx ?? 0f) != 0f ||
+                (codepoints[end].Dy ?? 0f) != 0f)
+            {
+                cuts.Add(end);
+            }
+
+            end++;
+        }
+
+        var letters = codepoints.GetRange(first, end - first);
+        var text = string.Concat(letters.Select(static letter => letter.Codepoint));
+        var isRotated = letters.Exists(static letter => letter.Rotation is not null);
+        if (!ContainsRightToLeftText(text) ||
+            (cuts.Count == 1 &&
+             !isRotated &&
+             !HasEffectiveSpacingAdjustments(letters[0].StyleSource, text)))
+        {
+            return false;
+        }
+
+        // A piece is a part of the text between two cuts and in one direction.
+        var isRightToLeftBase = IsRightToLeft(svgTextBase);
+        var pieces = new List<(int Start, int Count, bool IsRightToLeft)>();
+        foreach (var (start, count, isRightToLeft) in GetVisualLetterRuns(letters.ConvertAll(static letter => letter.Codepoint), isRightToLeftBase))
+        {
+            var insertAt = pieces.Count;
+            for (var i = start; i < start + count;)
+            {
+                var pieceEnd = i + 1;
+                while (pieceEnd < start + count && !cuts.Contains(first + pieceEnd))
+                {
+                    pieceEnd++;
+                }
+
+                pieces.Insert(isRightToLeft ? insertAt : pieces.Count, (i, pieceEnd - i, isRightToLeft));
+                i = pieceEnd;
+            }
+        }
+
+        var texts = new List<string>();
+        var allRotations = new List<float[]>();
+        foreach (var (start, count, _) in pieces)
+        {
+            var part = letters.GetRange(start, count);
+            var partText = string.Concat(part.Select(static letter => letter.Codepoint));
+            var partBefore = start > 0 ? letters[start - 1].Codepoint : string.Empty;
+            var partAfter = start + count < letters.Count ? letters[start + count].Codepoint : string.Empty;
+            var rotations = part.Exists(static letter => letter.Rotation is not null)
+                ? part.ConvertAll(static letter => letter.Rotation ?? 0f).ToArray()
+                : null;
+            if (rotations is not null || HasEffectiveSpacingAdjustments(part[0].StyleSource, partText))
+            {
+                partText = ToSeparateLetters(partText, isRightToLeftBase, partBefore, partAfter, ref rotations);
+            }
+            else
+            {
+                partText = KeepForm(partBefore, partText, partAfter, part[0].Codepoint, part[^1].Codepoint);
+            }
+
+            texts.Add(partText);
+            allRotations.Add(rotations);
+        }
+
+        var lineX = x;
+        var lineY = y;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            // dx and dy move their character and all that follow it in the text.
+            var start = pieces[i].Start;
+            var moveX = letters.Take(start + 1).Skip(1).Sum(static letter => letter.Dx ?? 0f);
+            var moveY = letters.Take(start + 1).Skip(1).Sum(static letter => letter.Dy ?? 0f);
+            var styleSource = letters[start].StyleSource;
+            var baselineShift = GetTotalBaselineShiftVector(styleSource, viewport);
+            runs.Add(new PlacedTextRun(styleSource, texts[i], lineX + moveX + baselineShift.X, lineY + moveY + baselineShift.Y, allRotations[i]));
+            var advance = i + 1 < pieces.Count
+                ? MeasureRunAdvance(styleSource, texts[i], letters[pieces[i + 1].Start].StyleSource, texts[i + 1], geometryBounds, assetLoader)
+                : MeasureRunAdvance(styleSource, texts[i], null, null, geometryBounds, assetLoader);
+            ApplyInlineAdvance(svgTextBase, ref lineX, ref lineY, advance);
+        }
+
+        x = lineX + letters.Skip(1).Sum(static letter => letter.Dx ?? 0f);
+        y = lineY + letters.Skip(1).Sum(static letter => letter.Dy ?? 0f);
+        index = end;
+        return true;
+    }
+
+    // The runs of one direction from left to right, counted in letters.
+    private static List<(int Start, int Count, bool IsRightToLeft)> GetVisualLetterRuns(List<string> letters, bool isRightToLeftBase)
+    {
+        const string RightToLeftEmbedding = "\u202B";
+        var prefix = isRightToLeftBase ? RightToLeftEmbedding : string.Empty;
+        var visualRuns = BidiText.GetVisualRuns(prefix + string.Concat(letters));
+        if (visualRuns is null)
+        {
+            return new List<(int Start, int Count, bool IsRightToLeft)> { (0, letters.Count, false) };
+        }
+
+        var starts = new List<int>();
+        var position = prefix.Length;
+        foreach (var letter in letters)
+        {
+            starts.Add(position);
+            position += letter.Length;
+        }
+
+        return visualRuns
+            .Select(run => (
+                Start: starts.FindIndex(start => start >= run.Start),
+                Count: starts.Count(start => start >= run.Start && start < run.Start + run.Length),
+                run.IsRightToLeft))
+            .Where(static run => run.Count > 0)
+            .ToList();
+    }
+
+    // <summary>
+    // The letters of a text that are drawn one by one, in the order of the line. A joiner beside a letter gives it the
+    // form it has in the word, and a non-joiner ends each of them (see <see cref="TryReadNextCodepoint" />).
+    // </summary>
+    private static string ToSeparateLetters(string text, bool isRightToLeftBase, string before, string after, ref float[] rotations)
+    {
+        var letters = SplitCodepoints(text);
+        if (!ContainsRightToLeftText(text))
+        {
+            return text;
+        }
+
+        var result = new StringBuilder();
+        var order = new List<int>();
+        foreach (var (start, count, isRightToLeft) in GetVisualLetterRuns(letters, isRightToLeftBase))
+        {
+            for (var i = 0; i < count; i++)
+            {
+                order.Add(isRightToLeft ? start + count - 1 - i : start + i);
+            }
+        }
+
+        foreach (var letter in order)
+        {
+            if (result.Length > 0)
+            {
+                result.Append(ZeroWidthNonJoiner);
+            }
+
+            result.Append(KeepForm(
+                letter > 0 ? letters[letter - 1] : before,
+                letters[letter],
+                letter + 1 < letters.Count ? letters[letter + 1] : after,
+                letters[letter],
+                letters[letter]));
+        }
+
+        if (rotations is not null)
+        {
+            var logicalRotations = rotations;
+            rotations = order.ConvertAll(letter => letter < logicalRotations.Length ? logicalRotations[letter] : logicalRotations[^1]).ToArray();
+        }
+
+        return result.ToString();
+    }
+
+    private static string KeepForm(string before, string text, string after, string firstLetter, string lastLetter)
+    {
+        return (JoinsNext(before, firstLetter) ? ZeroWidthJoiner.ToString() : string.Empty) +
+               text +
+               (JoinsNext(lastLetter, after) ? ZeroWidthJoiner.ToString() : string.Empty);
+    }
+
+    // Whether two Arabic letters are joined: the first one must join to its left, the second one to its right.
+    private static bool JoinsNext(string letter, string next)
+    {
+        return letter.Length > 0 && next.Length > 0 &&
+               letter[^1] != ZeroWidthNonJoiner &&
+               GetArabicJoining(letter[0]) == ArabicJoining.Both &&
+               GetArabicJoining(next[0]) != ArabicJoining.None;
+    }
+
+    private enum ArabicJoining
+    {
+        None,
+        Right,
+        Both
+    }
+
+    // The joining types of Unicode (ArabicShaping.txt) for the letters of the Arabic blocks.
+    private static ArabicJoining GetArabicJoining(char letter)
+    {
+        if (letter is not (>= '\u0620' and <= '\u06FF' or >= '\u0750' and <= '\u077F' or >= '\u08A0' and <= '\u08C9') ||
+            char.GetUnicodeCategory(letter) is not (UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter) ||
+            letter is '\u0621' or '\u0674' or '\u06E5' or '\u06E6' or '\u08AD')
+        {
+            return ArabicJoining.None;
+        }
+
+        return letter is '\u0622' or '\u0623' or '\u0624' or '\u0625' or '\u0627' or '\u0629'
+            or >= '\u062F' and <= '\u0632' or '\u0648' or >= '\u0671' and <= '\u0673' or >= '\u0675' and <= '\u0677'
+            or >= '\u0688' and <= '\u0699' or '\u06C0' or >= '\u06C3' and <= '\u06CB' or '\u06CD' or '\u06CF'
+            or '\u06D2' or '\u06D3' or '\u06D5' or '\u06EE' or '\u06EF'
+            or >= '\u0759' and <= '\u075B' or '\u076B' or '\u076C' or '\u0771' or '\u0773' or '\u0774' or '\u0778' or '\u0779'
+            or >= '\u08AA' and <= '\u08AC' or '\u08AE' or '\u08B1' or '\u08B2' or '\u08B9'
+            ? ArabicJoining.Right
+            : ArabicJoining.Both;
+    }
+
+    private static bool HasTextLengthInSubtree(SvgTextBase svgTextBase)
+    {
+        return HasOwnTextLengthAdjustment(svgTextBase) ||
+               svgTextBase.Descendants().OfType<SvgTextBase>().Any(HasOwnTextLengthAdjustment);
+    }
+
+    // The shift of an element adds to the shifts of the elements it is in (SVG 1.1, 10.9.2: baseline-shift is
+    // relative to the baseline of the parent, and has no meaning for the text element itself).
+    private static SKPoint GetTotalBaselineShiftVector(SvgTextBase svgTextBase, SKRect viewport)
+    {
+        var x = 0f;
+        var y = 0f;
+        for (SvgElement current = svgTextBase; current is SvgTextBase or SvgAnchor; current = current.Parent)
+        {
+            if (current is SvgTextBase textBase)
+            {
+                var shift = GetBaselineShiftVector(textBase, viewport);
+                x += shift.X;
+                y += shift.Y;
+            }
+        }
+
+        return new SKPoint(x, y);
     }
 
     private static bool TryCreateFlattenedTextLengthRuns(
@@ -7330,13 +8199,13 @@ internal static class SvgSceneTextCompiler
             if (i < flattenedCodepoints.Count - 1)
             {
                 var styleSource = flattenedCodepoints[i].StyleSource;
-                var letterSpacing = ResolveSpacingValue(styleSource, styleSource.LetterSpacing, geometryBounds, naturalAdvances[i]);
+                var letterSpacing = ResolveSpacingValue(styleSource, styleSource.LetterSpacing, geometryBounds);
                 if (SupportsLetterSpacing(flattenedCodepoints[i].Codepoint))
                 {
                     naturalLength += letterSpacing;
                 }
 
-                var wordSpacing = ResolveSpacingValue(styleSource, styleSource.WordSpacing, geometryBounds, naturalAdvances[i]);
+                var wordSpacing = ResolveSpacingValue(styleSource, styleSource.WordSpacing, geometryBounds);
                 if (IsWhitespaceCodepoint(flattenedCodepoints[i].Codepoint))
                 {
                     naturalLength += wordSpacing;
@@ -7379,8 +8248,8 @@ internal static class SvgSceneTextCompiler
 
             var placementX = explicitX ?? defaultX;
             var placementY = explicitY ?? activeY;
-            placementX += flattenedCodepoints[i].Dx;
-            placementY += flattenedCodepoints[i].Dy;
+            placementX += flattenedCodepoints[i].Dx ?? 0f;
+            placementY += flattenedCodepoints[i].Dy ?? 0f;
             placements[i] = new PositionedCodepointPlacement(
                 new SKPoint(placementX, placementY),
                 0f,
@@ -7396,13 +8265,13 @@ internal static class SvgSceneTextCompiler
                 ? naturalAdvances[i] * glyphScaleX
                 : naturalAdvances[i];
             var styleSource = flattenedCodepoints[i].StyleSource;
-            var letterSpacing = ResolveSpacingValue(styleSource, styleSource.LetterSpacing, geometryBounds, naturalAdvances[i]);
+            var letterSpacing = ResolveSpacingValue(styleSource, styleSource.LetterSpacing, geometryBounds);
             if (!SupportsLetterSpacing(flattenedCodepoints[i].Codepoint))
             {
                 letterSpacing = 0f;
             }
 
-            var wordSpacing = ResolveSpacingValue(styleSource, styleSource.WordSpacing, geometryBounds, naturalAdvances[i]);
+            var wordSpacing = ResolveSpacingValue(styleSource, styleSource.WordSpacing, geometryBounds);
             if (!IsWhitespaceCodepoint(flattenedCodepoints[i].Codepoint))
             {
                 wordSpacing = 0f;
@@ -7459,7 +8328,6 @@ internal static class SvgSceneTextCompiler
             return false;
         }
 
-        InjectCollapsedSiblingSpaces(svgTextBase, codepoints);
         ApplyExplicitPositionsToFlattenedRange(svgTextBase, codepoints, 0, codepoints.Count, viewport, assetLoader);
         return codepoints.Count > 0;
     }
@@ -7500,7 +8368,7 @@ internal static class SvgSceneTextCompiler
                         }
 
                         var childStart = codepoints.Count;
-                        var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace || StartsPositionedTextChunk(svgTextSpan);
+                        var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
                         var childPreviousEndedWithSpace = false;
                         if (!TryCollectFlattenedTextCodepoints(GetContentNodes(svgTextSpan), svgTextSpan, codepoints, ref childTrimLeadingWhitespace, ref childPreviousEndedWithSpace, viewport, assetLoader))
                         {
@@ -7519,39 +8387,46 @@ internal static class SvgSceneTextCompiler
                     }
 
                 case SvgTextPath:
-                case SvgTextRef:
                     return false;
 
+                case SvgTextRef svgTextRef:
+                    {
+                        if (!IsTextReferenceRenderingEnabled(assetLoader) ||
+                            !CanRenderTextSubtree(svgTextRef) ||
+                            ShouldSuppressInlineTextReferenceContent(contentNodeList, nodeIndex) ||
+                            SvgService.HasRecursiveReference(svgTextRef, static e => e.ReferencedElement, new HashSet<Uri>()) ||
+                            !TryResolveTextReferenceContent(svgTextRef, out var rawReferencedText) ||
+                            PrepareResolvedContent(svgTextRef, rawReferencedText, trimLeadingWhitespace, previousEndedWithSpace) is not { Length: > 0 } referencedText)
+                        {
+                            break;
+                        }
+
+                        var referencedCodepoints = SplitCodepoints(referencedText);
+                        var referencedStart = codepoints.Count;
+                        foreach (var referencedCodepoint in referencedCodepoints)
+                        {
+                            codepoints.Add(new FlattenedTextCodepoint(svgTextRef, referencedCodepoint));
+                        }
+
+                        ApplyExplicitPositionsToFlattenedRange(svgTextRef, codepoints, referencedStart, referencedCodepoints.Count, viewport, assetLoader);
+                        trimLeadingWhitespace = false;
+                        previousEndedWithSpace = referencedText.EndsWith(" ", StringComparison.Ordinal);
+                        break;
+                    }
+
                 case not SvgTextBase:
-                    var rawContent = node.Content;
                     if (string.IsNullOrEmpty(node.Content))
                     {
                         break;
                     }
 
-                    string text;
-                    if (!string.IsNullOrWhiteSpace(rawContent) &&
-                        HasRenderableTextBaseSibling(contentNodeList, nodeIndex, -1) &&
-                        HasRenderableTextBaseSibling(contentNodeList, nodeIndex, 1) &&
-                        styleSource.SpaceHandling != XmlSpaceHandling.Preserve)
-                    {
-                        text = " ";
-                    }
-                    else if (!string.IsNullOrWhiteSpace(rawContent) &&
-                        styleSource.SpaceHandling != XmlSpaceHandling.Preserve &&
-                        HasRenderableTextContentBefore(contentNodeList, nodeIndex) &&
-                        HasRenderableTextContentAfter(contentNodeList, nodeIndex))
-                    {
-                        text = " ";
-                    }
-                    else
-                    {
-                        text = PrepareText(
-                            styleSource,
-                            node.Content,
-                            trimLeadingWhitespace: trimLeadingWhitespace,
-                            trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
-                    }
+                    //was previously: text that had drawn text before and after it, or stood between two child
+                    // elements, was replaced by one space, so its letters were not drawn
+                    var text = PrepareText(
+                        styleSource,
+                        node.Content,
+                        trimLeadingWhitespace: trimLeadingWhitespace,
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(styleSource, contentNodeList, nodeIndex));
 
                     if (previousEndedWithSpace &&
                         styleSource.SpaceHandling != XmlSpaceHandling.Preserve &&
@@ -7581,56 +8456,6 @@ internal static class SvgSceneTextCompiler
         return true;
     }
 
-    private static void InjectCollapsedSiblingSpaces(SvgTextBase svgTextBase, List<FlattenedTextCodepoint> codepoints)
-    {
-        if (svgTextBase.SpaceHandling == XmlSpaceHandling.Preserve)
-        {
-            return;
-        }
-
-        var contentNodes = GetContentNodes(svgTextBase).ToList();
-        var insertionIndex = 0;
-        for (var nodeIndex = 0; nodeIndex < contentNodes.Count; nodeIndex++)
-        {
-            switch (contentNodes[nodeIndex])
-            {
-                case SvgTextBase childTextBase:
-                    insertionIndex += CountRenderedTextCodepoints(childTextBase, StartsPositionedTextChunk(childTextBase));
-                    break;
-
-                default:
-                    {
-                        var contentNode = contentNodes[nodeIndex];
-                        if (contentNode is SvgTextBase)
-                        {
-                            break;
-                        }
-
-                        if (!string.IsNullOrEmpty(contentNode.Content) &&
-                            string.IsNullOrWhiteSpace(contentNode.Content) &&
-                            HasRenderableTextBaseSibling(contentNodes, nodeIndex, -1) &&
-                            HasRenderableTextBaseSibling(contentNodes, nodeIndex, 1))
-                        {
-                            codepoints.Insert(insertionIndex++, new FlattenedTextCodepoint(svgTextBase, " "));
-                            break;
-                        }
-
-                        var prepared = PrepareText(
-                            svgTextBase,
-                            contentNode.Content,
-                            trimLeadingWhitespace: false,
-                            trimTrailingWhitespace: IsTerminalContentNode(contentNodes, nodeIndex));
-                        if (!string.IsNullOrEmpty(prepared))
-                        {
-                            insertionIndex += CountCodepoints(prepared);
-                        }
-
-                        break;
-                    }
-            }
-        }
-    }
-
     private static void ApplyExplicitPositionsToFlattenedRange(
         SvgTextBase svgTextBase,
         List<FlattenedTextCodepoint> codepoints,
@@ -7644,32 +8469,91 @@ internal static class SvgSceneTextCompiler
             return;
         }
 
-        for (var i = 0; i < count && i < svgTextBase.X.Count; i++)
+        // The values of the lists belong to characters; those of a character that is drawn as a part of the one
+        // before it are left out.
+        var characters = new int[count + 1];
+        for (var i = 0; i < count; i++)
         {
-            codepoints[startIndex + i].X = ResolveTextUnitValue(svgTextBase.X[i], UnitRenderingType.HorizontalOffset, svgTextBase, viewport, assetLoader);
+            characters[i + 1] = characters[i] + CountScalars(codepoints[startIndex + i].Codepoint);
         }
 
-        for (var i = 0; i < count && i < svgTextBase.Y.Count; i++)
+        for (var i = 0; i < count && characters[i] < svgTextBase.X.Count; i++)
         {
-            codepoints[startIndex + i].Y = ResolveTextUnitValue(svgTextBase.Y[i], UnitRenderingType.VerticalOffset, svgTextBase, viewport, assetLoader);
+            codepoints[startIndex + i].X ??= ResolveTextUnitValue(svgTextBase.X[characters[i]], UnitRenderingType.HorizontalOffset, svgTextBase, viewport, assetLoader);
         }
 
-        for (var i = 0; i < count && i < svgTextBase.Dx.Count; i++)
+        for (var i = 0; i < count && characters[i] < svgTextBase.Y.Count; i++)
         {
-            codepoints[startIndex + i].Dx = ResolveTextUnitValue(svgTextBase.Dx[i], UnitRenderingType.HorizontalOffset, svgTextBase, viewport, assetLoader);
+            codepoints[startIndex + i].Y ??= ResolveTextUnitValue(svgTextBase.Y[characters[i]], UnitRenderingType.VerticalOffset, svgTextBase, viewport, assetLoader);
         }
 
-        for (var i = 0; i < count && i < svgTextBase.Dy.Count; i++)
+        for (var i = 0; i < count && characters[i] < svgTextBase.Dx.Count; i++)
         {
-            codepoints[startIndex + i].Dy = ResolveTextUnitValue(svgTextBase.Dy[i], UnitRenderingType.VerticalOffset, svgTextBase, viewport, assetLoader);
+            codepoints[startIndex + i].Dx ??= ResolveTextUnitValue(svgTextBase.Dx[characters[i]], UnitRenderingType.HorizontalOffset, svgTextBase, viewport, assetLoader);
+        }
+
+        for (var i = 0; i < count && characters[i] < svgTextBase.Dy.Count; i++)
+        {
+            codepoints[startIndex + i].Dy ??= ResolveTextUnitValue(svgTextBase.Dy[characters[i]], UnitRenderingType.VerticalOffset, svgTextBase, viewport, assetLoader);
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var letter = codepoints[startIndex + i];
+            var last = characters[i + 1] - 1;
+            if (last == characters[i] || (last >= svgTextBase.X.Count && last >= svgTextBase.Y.Count))
+            {
+                continue;
+            }
+
+            var markStart = letter.Codepoint.Length - (char.IsLowSurrogate(letter.Codepoint[^1]) ? 2 : 1);
+            letter.Mark ??= new FlattenedTextCodepoint(letter.StyleSource, letter.Codepoint.Substring(markStart));
+            if (last < svgTextBase.X.Count)
+            {
+                letter.Mark.X ??= ResolveTextUnitValue(svgTextBase.X[last], UnitRenderingType.HorizontalOffset, svgTextBase, viewport, assetLoader);
+            }
+
+            if (last < svgTextBase.Y.Count)
+            {
+                letter.Mark.Y ??= ResolveTextUnitValue(svgTextBase.Y[last], UnitRenderingType.VerticalOffset, svgTextBase, viewport, assetLoader);
+            }
+        }
+
+        // The last angle of a list stays in force for the rest of the text.
+        if (TryParseRotateValues(svgTextBase, out var angles))
+        {
+            for (var i = 0; i < count; i++)
+            {
+                codepoints[startIndex + i].Rotation ??= angles[Math.Min(characters[i], angles.Length - 1)];
+            }
         }
     }
 
     private static int CountRenderedTextCodepoints(SvgTextBase svgTextBase, bool trimLeadingWhitespaceAtStart)
     {
+        return CountRenderedTextCodepoints(svgTextBase, trimLeadingWhitespaceAtStart, out _);
+    }
+
+    private static int CountRenderedTextCodepoints(SvgTextBase svgTextBase, bool trimLeadingWhitespaceAtStart, out bool endsWithSpace)
+    {
         var trimLeadingWhitespace = trimLeadingWhitespaceAtStart;
-        var previousEndedWithSpace = false;
-        return CountRenderedTextCodepoints(GetContentNodes(svgTextBase), svgTextBase, ref trimLeadingWhitespace, ref previousEndedWithSpace);
+        endsWithSpace = false;
+        return CountRenderedTextCodepoints(GetContentNodes(svgTextBase), svgTextBase, ref trimLeadingWhitespace, ref endsWithSpace);
+    }
+
+    // What a child element leaves for the text after it: an element of which nothing is left changes nothing. The
+    // result is the number of its codepoints.
+    //was previously: the space before an empty child element was forgotten, and one more was drawn after it
+    private static int PassWhitespace(SvgTextBase child, bool trimLeadingWhitespaceAtStart, ref bool trimLeadingWhitespace, ref bool previousEndedWithSpace)
+    {
+        var count = CountRenderedTextCodepoints(child, trimLeadingWhitespaceAtStart, out var endsWithSpace);
+        if (count > 0)
+        {
+            trimLeadingWhitespace = false;
+            previousEndedWithSpace = endsWithSpace;
+        }
+
+        return count;
     }
 
     private static int CountRenderedTextCodepoints(
@@ -7701,11 +8585,8 @@ internal static class SvgSceneTextCompiler
                             break;
                         }
 
-                        var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace || StartsPositionedTextChunk(svgTextSpan);
-                        var childPreviousEndedWithSpace = false;
-                        count += CountRenderedTextCodepoints(GetContentNodes(svgTextSpan), svgTextSpan, ref childTrimLeadingWhitespace, ref childPreviousEndedWithSpace);
-                        trimLeadingWhitespace = false;
-                        previousEndedWithSpace = childPreviousEndedWithSpace;
+                        var childTrimLeadingWhitespace = trimLeadingWhitespace || previousEndedWithSpace;
+                        count += PassWhitespace(svgTextSpan, childTrimLeadingWhitespace, ref trimLeadingWhitespace, ref previousEndedWithSpace);
                         break;
                     }
 
@@ -7732,9 +8613,12 @@ internal static class SvgSceneTextCompiler
                         break;
                     }
 
-                case SvgTextPath:
-                    trimLeadingWhitespace = false;
-                    previousEndedWithSpace = false;
+                case SvgTextPath svgTextPath:
+                    if (CanRenderTextSubtree(svgTextPath))
+                    {
+                        PassWhitespace(svgTextPath, trimLeadingWhitespace || previousEndedWithSpace, ref trimLeadingWhitespace, ref previousEndedWithSpace);
+                    }
+
                     break;
 
                 case not SvgTextBase:
@@ -7747,7 +8631,7 @@ internal static class SvgSceneTextCompiler
                         svgTextBase,
                         node.Content,
                         trimLeadingWhitespace: trimLeadingWhitespace,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodeList, nodeIndex));
+                        trimTrailingWhitespace: TrimsTrailingWhitespace(svgTextBase, contentNodeList, nodeIndex));
                     if (previousEndedWithSpace &&
                         svgTextBase.SpaceHandling != XmlSpaceHandling.Preserve &&
                         !string.IsNullOrEmpty(text) &&
@@ -7770,63 +8654,75 @@ internal static class SvgSceneTextCompiler
         return count;
     }
 
-    private static bool EndsWithCollapsedSpace(SvgElement element)
-    {
-        if (element is not SvgTextBase textBase)
-        {
-            return false;
-        }
-
-        var contentNodes = GetContentNodes(element).ToList();
-        for (var i = contentNodes.Count - 1; i >= 0; i--)
-        {
-            switch (contentNodes[i])
-            {
-                case SvgAnchor svgAnchor when CanRenderTextSubtree(svgAnchor) && EndsWithCollapsedSpace(svgAnchor):
-                    return true;
-
-                case SvgTextBase childTextBase when CanRenderTextSubtree(childTextBase) && EndsWithCollapsedSpace(childTextBase):
-                    return true;
-
-                case not SvgTextBase:
-                    if (string.IsNullOrEmpty(contentNodes[i].Content))
-                    {
-                        continue;
-                    }
-
-                    var text = PrepareText(
-                        textBase,
-                        contentNodes[i].Content,
-                        trimLeadingWhitespace: false,
-                        trimTrailingWhitespace: IsTerminalContentNode(contentNodes, i));
-                    if (string.IsNullOrEmpty(text))
-                    {
-                        continue;
-                    }
-
-                    return text.EndsWith(" ", StringComparison.Ordinal);
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsTerminalContentNode(IReadOnlyList<ISvgNode> contentNodes, int index)
+    // <summary>
+    // Whether the white space at the end of a piece of text is left out. White space is collapsed over the whole text
+    // element (SVG 1.1, 10.15), so one space stays wherever text follows, in this element or after it, and the white
+    // space at the start of what follows is left out then. An x, y, dx or dy of what follows changes nothing: the
+    // values belong to the characters that are left.
+    // </summary>
+    //was previously: true at the end of every child element, so "<tspan>Log </tspan><tspan>in</tspan>" was drawn as "Login"
+    private static bool TrimsTrailingWhitespace(SvgTextBase owner, IReadOnlyList<ISvgNode> contentNodes, int index)
     {
         for (var i = index + 1; i < contentNodes.Count; i++)
         {
-            if (contentNodes[i] is SvgTextBase textBase)
+            if (HasText(contentNodes[i], owner))
             {
                 return false;
             }
+        }
 
-            if (!string.IsNullOrEmpty(contentNodes[i].Content))
+        for (SvgElement current = owner; current is not null and not SvgText && current.Parent is SvgTextBase or SvgAnchor; current = current.Parent)
+        {
+            foreach (var sibling in GetContentNodesAfter(current))
             {
-                return false;
+                if (HasText(sibling, current.Parent))
+                {
+                    return false;
+                }
             }
         }
 
         return true;
+    }
+
+    // Nothing for the style source of an a element: it is not among the nodes of that element.
+    private static IEnumerable<ISvgNode> GetContentNodesAfter(SvgElement element)
+    {
+        if (element.Parent.Nodes is not { Count: > 0 } nodes)
+        {
+            return GetContentNodes(element.Parent).SkipWhile(node => !ReferenceEquals(node, element)).Skip(1);
+        }
+
+        var position = nodes.IndexOf(element);
+        return position < 0
+            ? Enumerable.Empty<ISvgNode>()
+            : Enumerable.Range(position + 1, nodes.Count - position - 1).Select(i => nodes[i]).Where(IsTextContent);
+    }
+
+    // Whether anything of the node is left when the white space around it is collapsed.
+    private static bool HasText(ISvgNode node, SvgElement parent)
+    {
+        switch (node)
+        {
+            case SvgTextRef svgTextRef:
+                return CanRenderTextSubtree(svgTextRef) &&
+                       TryResolveTextReferenceContent(svgTextRef, out var referencedText) &&
+                       IsText(referencedText, svgTextRef);
+
+            case SvgTextBase or SvgAnchor:
+                var element = (SvgElement)node;
+                return CanRenderTextSubtree(element) && GetContentNodes(element).Any(child => HasText(child, element));
+
+            default: // altGlyph and other unknown elements too: their text is drawn
+                return IsText(node.Content, parent);
+        }
+    }
+
+    private static bool IsText(string content, SvgElement parent)
+    {
+        return parent.SpaceHandling == XmlSpaceHandling.Preserve
+            ? !string.IsNullOrEmpty(content)
+            : !string.IsNullOrEmpty(content) && content.AsSpan().ContainsAnyExcept(s_whitespace);
     }
 
     private static bool TryResolveTextReferenceContent(SvgTextRef svgTextRef, out string content)
@@ -7861,7 +8757,7 @@ internal static class SvgSceneTextCompiler
             return false;
         }
 
-        foreach (var node in GetContentNodes(referencedElement))
+        foreach (var node in GetReferencedNodes(referencedElement))
         {
             switch (node)
             {
@@ -7917,11 +8813,8 @@ internal static class SvgSceneTextCompiler
 
         var direction = GetInheritedTextAttribute(svgTextBase, "direction");
         var unicodeBidi = GetInheritedTextAttribute(svgTextBase, "unicode-bidi");
-        if (TryGetVisualBidiText(text, direction, unicodeBidi, out var visualText))
-        {
-            return visualText;
-        }
-
+        // The shaping puts the runs of mixed text in order (BidiText).
+        //was previously: mixed text was put in order here, and then shaped as if it had one direction
         if (string.Equals(unicodeBidi, "bidi-override", StringComparison.OrdinalIgnoreCase))
         {
             if (string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase))
@@ -7949,35 +8842,6 @@ internal static class SvgSceneTextCompiler
         return text;
     }
 
-    private static bool TryGetVisualBidiText(string text, string direction, string unicodeBidi, out string visualText)
-    {
-        visualText = text;
-        if (string.IsNullOrEmpty(text) ||
-            !ContainsMixedStrongDirections(text))
-        {
-            return false;
-        }
-
-        if (string.Equals(unicodeBidi, "bidi-override", StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase))
-            {
-                visualText = ReverseByCodepoint(text);
-                return !string.Equals(visualText, text, StringComparison.Ordinal);
-            }
-
-            return false;
-        }
-
-        if (!string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        visualText = ReorderRunsForRightToLeftBase(text);
-        return !string.Equals(visualText, text, StringComparison.Ordinal);
-    }
-
     private static bool ContainsMixedStrongDirections(string text)
     {
         var hasLeftToRight = false;
@@ -8003,98 +8867,6 @@ internal static class SvgSceneTextCompiler
         }
 
         return false;
-    }
-
-    private static string ReverseByCodepoint(string text)
-    {
-        var codepoints = SplitCodepoints(text);
-        codepoints.Reverse();
-        return string.Concat(codepoints);
-    }
-
-    private static string ReorderRunsForRightToLeftBase(string text)
-    {
-        var codepoints = SplitCodepoints(text);
-        if (codepoints.Count == 0)
-        {
-            return text;
-        }
-
-        var resolvedDirections = ResolveBidiDirections(codepoints, baseDirection: -1);
-        var runs = new List<(int Direction, string Text)>();
-        var builder = new StringBuilder();
-        var currentDirection = resolvedDirections[0];
-
-        for (var i = 0; i < codepoints.Count; i++)
-        {
-            if (i > 0 && resolvedDirections[i] != currentDirection)
-            {
-                runs.Add((currentDirection, builder.ToString()));
-                builder.Clear();
-                currentDirection = resolvedDirections[i];
-            }
-
-            builder.Append(codepoints[i]);
-        }
-
-        if (builder.Length > 0)
-        {
-            runs.Add((currentDirection, builder.ToString()));
-        }
-
-        runs.Reverse();
-        return string.Concat(runs.Select(run => run.Text));
-    }
-
-    private static int[] ResolveBidiDirections(IReadOnlyList<string> codepoints, int baseDirection)
-    {
-        var directions = new int[codepoints.Count];
-        for (var i = 0; i < codepoints.Count; i++)
-        {
-            directions[i] = GetBidiStrongDirection(codepoints[i]);
-        }
-
-        for (var i = 0; i < directions.Length; i++)
-        {
-            if (directions[i] != 0)
-            {
-                continue;
-            }
-
-            var previousDirection = 0;
-            for (var previousIndex = i - 1; previousIndex >= 0; previousIndex--)
-            {
-                if (directions[previousIndex] != 0)
-                {
-                    previousDirection = directions[previousIndex];
-                    break;
-                }
-            }
-
-            var nextDirection = 0;
-            for (var nextIndex = i + 1; nextIndex < directions.Length; nextIndex++)
-            {
-                if (directions[nextIndex] != 0)
-                {
-                    nextDirection = directions[nextIndex];
-                    break;
-                }
-            }
-
-            directions[i] = nextDirection == 0 && previousDirection != 0
-                ? baseDirection
-                : previousDirection != 0 && previousDirection == nextDirection
-                ? previousDirection
-                : baseDirection == -1 && (previousDirection == -1 || nextDirection == -1)
-                    ? -1
-                    : previousDirection != 0
-                        ? previousDirection
-                    : nextDirection != 0
-                        ? nextDirection
-                        : baseDirection;
-        }
-
-        return directions;
     }
 
     private static int GetBidiStrongDirection(string codepoint)
@@ -8214,6 +8986,16 @@ internal static class SvgSceneTextCompiler
         }
 
         var spans = assetLoader.FindTypefaces(resolvedText, resolvedPaint);
+        if (spans.Count > 1 &&
+            assetLoader is ISvgTextRunTypefaceResolver runTypefaceResolver &&
+            runTypefaceResolver.FindRunTypeface(resolvedText, resolvedPaint) is { } runTypeface)
+        {
+            // A letter and its marks come from one font.
+            resolvedPaint.Typeface = runTypeface;
+            var runBounds = new SKRect();
+            return new ResolvedFallbackCodepoint(resolvedText, resolvedPaint, assetLoader.MeasureText(resolvedText, resolvedPaint, ref runBounds));
+        }
+
         if (spans.Count > 0)
         {
             resolvedPaint.Typeface = spans[0].Typeface;
@@ -8315,6 +9097,11 @@ internal static class SvgSceneTextCompiler
 
     private static float GetBaselineShift(SvgTextBase svgTextBase, SKRect viewport)
     {
+        if (svgTextBase is SvgText)
+        {
+            return 0f; //was previously: the shift of the text element, which the property does not apply to
+        }
+
         var baselineShiftText = svgTextBase.BaselineShift;
         if (string.IsNullOrWhiteSpace(baselineShiftText))
         {
@@ -8333,16 +9120,11 @@ internal static class SvgSceneTextCompiler
 
     private static bool TryParseBaselineShift(SvgTextBase svgTextBase, SKRect viewport, string baselineShiftText, out float shift)
     {
-        var converter = new SvgUnitConverter();
-        if (converter.ConvertFromInvariantString(baselineShiftText) is SvgUnit unit)
+        if (SvgService.TryParseUnit(baselineShiftText, out var unit)) //was previously: new SvgUnitConverter().ConvertFromInvariantString(baselineShiftText), which threw for an invalid value
         {
             if (unit.Type == SvgUnitType.Percentage)
             {
-                var fontSize = svgTextBase.FontSize;
-                var basis = (fontSize == SvgUnit.None || fontSize == SvgUnit.Empty)
-                    ? 12f
-                    : fontSize.ToDeviceValue(UnitRenderingType.Vertical, svgTextBase, viewport);
-                shift = basis * unit.Value / 100f;
+                shift = TransformsService.GetFontSize(svgTextBase) * unit.Value / 100f; //was previously: svgTextBase.FontSize.ToDeviceValue(UnitRenderingType.Vertical, svgTextBase, viewport)
                 return true;
             }
 

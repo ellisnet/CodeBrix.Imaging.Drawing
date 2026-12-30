@@ -47,7 +47,7 @@ internal static class SvgSceneRenderer
         DrawAttributes ignoreAttributes = DrawAttributes.None,
         SvgSceneNode until = null,
         bool enableRootTransform = true,
-        bool ignoreRootOpacity = false)
+        bool isSourceGraphic = false) //was previously: bool ignoreRootOpacity = false
     {
         var cullRect = clip ?? SvgSceneNodeBoundsService.GetRenderableBounds(node);
         if (cullRect.IsEmpty)
@@ -57,7 +57,7 @@ internal static class SvgSceneRenderer
 
         var recorder = new SKPictureRecorder();
         var canvas = recorder.BeginRecording(cullRect);
-        RenderNodeToCanvas(sceneDocument, node, canvas, ignoreAttributes, until, enableRootTransform, ignoreRootOpacity);
+        RenderNodeToCanvas(sceneDocument, node, canvas, ignoreAttributes, until, enableRootTransform, isSourceGraphic: isSourceGraphic);
         return recorder.EndRecording();
     }
 
@@ -68,7 +68,8 @@ internal static class SvgSceneRenderer
         DrawAttributes ignoreAttributes = DrawAttributes.None,
         SvgSceneNode until = null,
         bool enableTransform = true,
-        bool ignoreCurrentOpacity = false)
+        bool ignoreCurrentOpacity = false,
+        bool isSourceGraphic = false)
     {
         if (until is not null && ReferenceEquals(node, until))
         {
@@ -87,8 +88,13 @@ internal static class SvgSceneRenderer
 
         canvas.Save();
 
-        var enableClip = !ignoreAttributes.HasFlag(DrawAttributes.ClipPath);
-        if (node.Overflow is { } overflow)
+        // The source graphic of a filter is the element without its own filter, clip path, mask and
+        // opacity: those apply to the result of the filter, in this order (SVG 1.1, 14.1 and 15.1). What
+        // is inside the element keeps all of its own.
+        //was previously: only the element's own opacity was left out; its clip path cut the picture
+        // before the filter and once more after it, and the filters of all descendants were left out
+        var enableClip = !ignoreAttributes.HasFlag(DrawAttributes.ClipPath) && !isSourceGraphic;
+        if (node.Overflow is { } overflow && !isSourceGraphic)
         {
             canvas.ClipRect(overflow, SKClipOperation.Intersect);
         }
@@ -113,9 +119,9 @@ internal static class SvgSceneRenderer
             canvas.ClipRect(innerClip, SKClipOperation.Intersect);
         }
 
-        var enableMask = !ignoreAttributes.HasFlag(DrawAttributes.Mask);
-        var enableOpacity = !ignoreAttributes.HasFlag(DrawAttributes.Opacity) && !ignoreCurrentOpacity;
-        var enableFilter = !ignoreAttributes.HasFlag(DrawAttributes.Filter);
+        var enableMask = !ignoreAttributes.HasFlag(DrawAttributes.Mask) && !isSourceGraphic;
+        var enableOpacity = !ignoreAttributes.HasFlag(DrawAttributes.Opacity) && !ignoreCurrentOpacity && !isSourceGraphic;
+        var enableFilter = !ignoreAttributes.HasFlag(DrawAttributes.Filter) && !isSourceGraphic;
 
         if (node.MaskPaint is { } maskPaint && node.MaskNode is not null && enableMask)
         {
@@ -151,6 +157,10 @@ internal static class SvgSceneRenderer
             }
         }
 
+        // The mask applies to what filter and opacity made of the element, so their layers end first.
+        //was previously: the mask was drawn into the innermost layer; that of a filter is not read,
+        // because the filter has its own picture of the element
+        RestoreFilterAndOpacity(canvas, node, enableOpacity, enableFilter);
         if (node.MaskNode is { } maskNode && node.MaskDstIn is { } maskDstIn && enableMask)
         {
             canvas.SaveLayer(maskDstIn);
@@ -158,7 +168,7 @@ internal static class SvgSceneRenderer
             canvas.Restore();
         }
 
-        RestoreNode(canvas, node, enableMask, enableOpacity, enableFilter);
+        RestoreMaskAndState(canvas, node, enableMask);
         return true;
     }
 
@@ -266,6 +276,7 @@ internal static class SvgSceneRenderer
             }
         }
 
+        RestoreFilterAndOpacity(canvas, node, enableOpacity, enableFilter);
         if (enableMask && node.MaskNode is { } maskNode && node.MaskDstIn is { } maskDstIn)
         {
             canvas.SaveLayer(maskDstIn);
@@ -273,7 +284,7 @@ internal static class SvgSceneRenderer
             canvas.Restore();
         }
 
-        RestoreNode(canvas, node, enableMask, enableOpacity, enableFilter);
+        RestoreMaskAndState(canvas, node, enableMask);
         return true;
     }
 
@@ -297,6 +308,16 @@ internal static class SvgSceneRenderer
         bool enableOpacity,
         bool enableFilter)
     {
+        RestoreFilterAndOpacity(canvas, node, enableOpacity, enableFilter);
+        RestoreMaskAndState(canvas, node, enableMask);
+    }
+
+    private static void RestoreFilterAndOpacity(
+        SKCanvas canvas,
+        SvgSceneNode node,
+        bool enableOpacity,
+        bool enableFilter)
+    {
         if (node.Filter is not null && enableFilter)
         {
             canvas.Restore();
@@ -306,7 +327,10 @@ internal static class SvgSceneRenderer
         {
             canvas.Restore();
         }
+    }
 
+    private static void RestoreMaskAndState(SKCanvas canvas, SvgSceneNode node, bool enableMask)
+    {
         if (node.MaskNode is not null && enableMask)
         {
             canvas.Restore();

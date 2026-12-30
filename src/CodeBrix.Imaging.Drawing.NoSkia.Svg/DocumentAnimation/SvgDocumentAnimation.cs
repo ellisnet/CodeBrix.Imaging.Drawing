@@ -319,7 +319,7 @@ internal sealed class SvgDocumentAnimation
             {
                 SvgElement element = _document.GetElementById(kv.Key);
                 if (element == null) { continue; }
-                SvgSceneMutationResult result = Scene.ApplyMutation(element, kv.Value);
+                SvgSceneMutationResult result = SvgSceneCompiler.ApplyMutation(Scene, element, kv.Value);
                 if (!result.Succeeded)
                 {
                     rebuild = true;
@@ -330,7 +330,7 @@ internal sealed class SvgDocumentAnimation
         if (rebuild)
         {
             FullRecompileCount++;
-            if (SvgSceneRuntime.TryCompile(_document, _assetLoader, DrawAttributes.None, out SvgSceneDocument scene) && scene != null)
+            if (SvgSceneRuntime.TryCompileInLoad(_document, _assetLoader, DrawAttributes.None, SKRect.Empty, out SvgSceneDocument scene) && scene != null)
             {
                 Scene = scene;
             }

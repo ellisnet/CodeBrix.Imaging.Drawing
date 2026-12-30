@@ -1,8 +1,6 @@
 // Copyright (c) Wiesław Šoltés. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for details.
 using System;
-using System.Collections.Generic;
-using System.Globalization;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 
 using CodeBrix.SvgParse;
@@ -27,383 +25,36 @@ internal static class MaskingService
                !string.Equals(svgVisualElement.Display, "none", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static SvgFillRule ToFillRule(SvgVisualElement svgVisualElement, SvgClipRule? svgClipPathClipRule)
+    internal static SKRect? GetClipRect(string clip, SKRect skRectBounds)
     {
-        var svgClipRule = svgClipPathClipRule ?? svgVisualElement.ClipRule;
-        return svgClipRule == SvgClipRule.EvenOdd ? SvgFillRule.EvenOdd : SvgFillRule.NonZero;
-    }
-
-    private static SvgClipRule? GetSvgClipRule(SvgClipPath svgClipPath)
-    {
-        SvgService.TryGetAttribute(svgClipPath, "clip-rule", out var clipRuleString);
-
-        return clipRuleString switch
+        clip = clip?.Trim();
+        if (!string.IsNullOrEmpty(clip) &&
+            clip.StartsWith("rect(", StringComparison.OrdinalIgnoreCase) &&
+            clip.EndsWith(")", StringComparison.Ordinal))
         {
-            "nonzero" => SvgClipRule.NonZero,
-            "evenodd" => SvgClipRule.EvenOdd,
-            // TODO: SvgClipRule.Inherit
-            "inherit" => SvgClipRule.Inherit,
-            _ => null
-        };
-    }
-
-    internal static void GetClipPath(SvgVisualElement svgVisualElement, SKRect skBounds, HashSet<Uri> uris, ClipPath clipPath, SvgClipRule? svgClipPathClipRule)
-    {
-        if (clipPath is null)
-        {
-            return;
-        }
-
-        if (!CanDraw(svgVisualElement, DrawAttributes.None))
-        {
-            return;
-        }
-
-        switch (svgVisualElement)
-        {
-            case SvgPath svgPath:
-                {
-                    var fillRule = ToFillRule(svgPath, svgClipPathClipRule);
-                    var skPath = svgPath.PathData?.ToPath(fillRule);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgPath.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgPath, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgRectangle svgRectangle:
-                {
-                    var fillRule = ToFillRule(svgRectangle, svgClipPathClipRule);
-                    var skPath = svgRectangle.ToPath(fillRule, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgRectangle.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgRectangle, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgCircle svgCircle:
-                {
-                    var fillRule = ToFillRule(svgCircle, svgClipPathClipRule);
-                    var skPath = svgCircle.ToPath(fillRule, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgCircle.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgCircle, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgEllipse svgEllipse:
-                {
-                    var fillRule = ToFillRule(svgEllipse, svgClipPathClipRule);
-                    var skPath = svgEllipse.ToPath(fillRule, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgEllipse.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgEllipse, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgLine svgLine:
-                {
-                    var fillRule = ToFillRule(svgLine, svgClipPathClipRule);
-                    var skPath = svgLine.ToPath(fillRule, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgLine.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgLine, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgPolyline svgPolyline:
-                {
-                    var fillRule = ToFillRule(svgPolyline, svgClipPathClipRule);
-                    var skPath = svgPolyline.Points?.ToPath(fillRule, false, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgPolyline.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgPolyline, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgPolygon svgPolygon:
-                {
-                    var fillRule = ToFillRule(svgPolygon, svgClipPathClipRule);
-                    var skPath = svgPolygon.Points?.ToPath(fillRule, true, skBounds);
-                    if (skPath is null)
-                    {
-                        break;
-                    }
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgPolygon.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgPolygon, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-
-            case SvgUse svgUse:
-                {
-                    if (SvgService.HasRecursiveReference(svgUse, (e) => e.ReferencedElement, new HashSet<Uri>()))
-                    {
-                        break;
-                    }
-
-                    var svgReferencedVisualElement = SvgService.GetReference<SvgVisualElement>(svgUse, svgUse.ReferencedElement);
-                    if (svgReferencedVisualElement is null || svgReferencedVisualElement is SvgSymbol)
-                    {
-                        break;
-                    }
-
-                    if (!CanDraw(svgReferencedVisualElement, DrawAttributes.None))
-                    {
-                        break;
-                    }
-
-                    // TODO: GetClipPath
-                    GetClipPath(svgReferencedVisualElement, skBounds, uris, clipPath, svgClipPathClipRule);
-
-                    if (clipPath.Clips is { } && clipPath.Clips.Count > 0)
-                    {
-                        // TODO: clipPath.Clips
-                        var lastClip = clipPath.Clips[clipPath.Clips.Count - 1];
-                        if (lastClip.Clip is { })
-                        {
-                            GetSvgVisualElementClipPath(svgUse, skBounds, uris, lastClip.Clip);
-                        }
-                    }
-                }
-                break;
-
-            case SvgText svgText:
-                {
-                    var skPath = new SKPath();
-                    skPath.AddRect(skBounds);
-
-                    var pathClip = new PathClip
-                    {
-                        Path = skPath,
-                        Transform = TransformsService.ToMatrix(svgText.Transforms),
-                        Clip = new ClipPath
-                        {
-                            Clip = new ClipPath()
-                        }
-                    };
-                    clipPath.Clips?.Add(pathClip);
-
-                    GetSvgVisualElementClipPath(svgText, skPath.Bounds, uris, pathClip.Clip);
-                }
-                break;
-        }
-    }
-
-    private static void GetClipPath(SvgElementCollection svgElementCollection, SKRect skBounds, HashSet<Uri> uris, ClipPath clipPath, SvgClipRule? svgClipPathClipRule)
-    {
-        foreach (var svgElement in svgElementCollection)
-        {
-            if (svgElement is SvgVisualElement visualChild)
+            // Four lengths or "auto", with commas or spaces between them (CSS 2, 11.1.2). Any other value is
+            // invalid, so the property is left out.
+            //was previously: float.Parse, which threw for anything but four numbers with commas
+            var parts = clip.Substring(5, clip.Length - 6).Split(new[] { ',', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var offsets = new float[4];
+            if (parts.Length != offsets.Length)
             {
-                if (!CanDraw(visualChild, DrawAttributes.None))
+                return default;
+            }
+
+            for (var i = 0; i < offsets.Length; i++)
+            {
+                if (parts[i].Equals("auto", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
-                GetClipPath(visualChild, skBounds, uris, clipPath, svgClipPathClipRule);
-            }
-        }
-    }
 
-    internal static void GetClipPathClipPath(SvgClipPath svgClipPath, SKRect skBounds, HashSet<Uri> uris, ClipPath clipPath)
-    {
-        if (clipPath is null)
-        {
-            return;
-        }
+                if (!SvgService.TryParseUnit(parts[i], out var unit))
+                {
+                    return default;
+                }
 
-        var svgClipPathRef = svgClipPath.GetUriElementReference<SvgClipPath>("clip-path", uris);
-        if (svgClipPathRef?.Children is null)
-        {
-            return;
-        }
-
-        GetClipPath(svgClipPathRef, skBounds, uris, clipPath);
-
-        var skMatrix = SKMatrix.CreateIdentity();
-
-        if (svgClipPathRef.ClipPathUnits == SvgCoordinateUnits.ObjectBoundingBox)
-        {
-            var skScaleMatrix = SKMatrix.CreateScale(skBounds.Width, skBounds.Height);
-            skMatrix = skMatrix.PostConcat(skScaleMatrix);
-
-            var skTranslateMatrix = SKMatrix.CreateTranslation(skBounds.Left, skBounds.Top);
-            skMatrix = skMatrix.PostConcat(skTranslateMatrix);
-        }
-
-        var skTransformsMatrix = TransformsService.ToMatrix(svgClipPathRef.Transforms);
-        skMatrix = skMatrix.PostConcat(skTransformsMatrix);
-
-        // TODO: clipPath.Transform
-        clipPath.Transform = skMatrix;
-    }
-
-    internal static void GetClipPath(SvgClipPath svgClipPath, SKRect skBounds, HashSet<Uri> uris, ClipPath clipPath)
-    {
-        if (clipPath is null)
-        {
-            return;
-        }
-
-        GetClipPathClipPath(svgClipPath, skBounds, uris, clipPath.Clip);
-
-        var clipPathClipRule = GetSvgClipRule(svgClipPath);
-
-        GetClipPath(svgClipPath.Children, skBounds, uris, clipPath, clipPathClipRule);
-
-        var skMatrix = SKMatrix.CreateIdentity();
-
-        if (svgClipPath.ClipPathUnits == SvgCoordinateUnits.ObjectBoundingBox)
-        {
-            var skScaleMatrix = SKMatrix.CreateScale(skBounds.Width, skBounds.Height);
-            skMatrix = skMatrix.PostConcat(skScaleMatrix);
-
-            var skTranslateMatrix = SKMatrix.CreateTranslation(skBounds.Left, skBounds.Top);
-            skMatrix = skMatrix.PostConcat(skTranslateMatrix);
-        }
-
-        var skTransformsMatrix = TransformsService.ToMatrix(svgClipPath.Transforms);
-        skMatrix = skMatrix.PostConcat(skTransformsMatrix);
-
-        // TODO: clipPath.Transform
-        clipPath.Transform = skMatrix;
-
-        if (clipPath.Clips is { } && clipPath.Clips.Count == 0)
-        {
-            var pathClip = new PathClip
-            {
-                Path = new SKPath(),
-                Transform = SKMatrix.CreateIdentity(),
-                Clip = default
-            };
-            clipPath.Clips.Add(pathClip);
-        }
-    }
-
-    internal static void GetSvgVisualElementClipPath(SvgVisualElement svgVisualElement, SKRect skBounds, HashSet<Uri> uris, ClipPath clipPath)
-    {
-        if (svgVisualElement?.ClipPath is null)
-        {
-            return;
-        }
-
-        if (SvgService.HasRecursiveReference(svgVisualElement, (e) => e.ClipPath, uris))
-        {
-            return;
-        }
-
-        var svgClipPath = SvgService.GetReference<SvgClipPath>(svgVisualElement, svgVisualElement.ClipPath);
-        if (svgClipPath?.Children is null)
-        {
-            return;
-        }
-
-        GetClipPath(svgClipPath, skBounds, uris, clipPath);
-    }
-
-    internal static SKRect? GetClipRect(string clip, SKRect skRectBounds)
-    {
-        if (!string.IsNullOrEmpty(clip) && clip.StartsWith("rect(", StringComparison.Ordinal))
-        {
-            clip = clip.Trim();
-            var offsets = new List<float>();
-            foreach (var o in clip.Substring(5, clip.Length - 6).Split(','))
-            {
-                offsets.Add(float.Parse(o.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture));
+                offsets[i] = unit.ToDeviceValue(i % 2 == 0 ? UnitRenderingType.Vertical : UnitRenderingType.Horizontal, null, skRectBounds);
             }
 
             var skClipRect = SKRect.Create(

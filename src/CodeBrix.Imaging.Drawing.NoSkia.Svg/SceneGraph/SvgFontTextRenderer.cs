@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -19,7 +18,7 @@ namespace CodeBrix.Imaging.Drawing.NoSkia.Svg; //Was previously: namespace Svg.S
 // </summary>
 internal static class SvgFontTextRenderer
 {
-    private static readonly ConditionalWeakTable<SvgDocument, SvgFontRegistry> s_registryCache = new();
+    private static readonly ConditionalWeakTable<SvgDocument, CachedRegistry> s_registryCache = new();
 
     internal static bool TryGetLayout(
         SvgTextBase svgTextBase,
@@ -53,7 +52,17 @@ internal static class SvgFontTextRenderer
             return false;
         }
 
-        var registry = s_registryCache.GetValue(document, static doc => SvgFontRegistry.Create(doc));
+        // The fonts are those of the document, as long as its load lasts: the next load may fetch others, or
+        // none when external resources are off.
+        //was previously: kept by the document for as long as it exists
+        var load = SvgExternalResources.GetLoad(document);
+        if (!s_registryCache.TryGetValue(document, out var cached) || !ReferenceEquals(cached.Load, load))
+        {
+            cached = new CachedRegistry(load, SvgFontRegistry.Create(document));
+            s_registryCache.AddOrUpdate(document, cached);
+        }
+
+        var registry = cached.Registry;
         if (!registry.HasEntries)
         {
             return false;
@@ -301,6 +310,8 @@ internal static class SvgFontTextRenderer
 
     internal sealed record SvgGlyphPlacementResult(SvgGlyphDefinition Glyph, float RelativeX, float Advance, SKPath RelativePath, SKRect RelativeBounds);
 
+    private sealed record CachedRegistry(object Load, SvgFontRegistry Registry);
+
     private sealed class SvgFontRegistry
     {
         private readonly Dictionary<string, List<SvgFontEntry>> _entriesByFamily = new(StringComparer.OrdinalIgnoreCase);
@@ -421,18 +432,7 @@ internal static class SvgFontTextRenderer
         // font source, as in a browser: the text falls back to the next font instead of failing the whole document.
         private static SvgFont TryGetSvgFont(SvgDocument document, Uri uri)
         {
-            try
-            {
-                return document.GetElementById<SvgFont>(uri);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return null;
-            }
+            return SvgService.GetElementByLink(document, uri) as SvgFont;
         }
 
         private static bool CanResolveSvgFontReference(Uri sourceUri)

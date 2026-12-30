@@ -124,7 +124,8 @@ internal static class SvgPatternPaintStateResolver
         var viewBox = firstViewBox?.ViewBox ?? SvgViewBox.Empty;
         var aspectRatioValue = firstAspectRatio?.AspectRatio ?? new SvgAspectRatio(SvgPreserveAspectRatio.xMidYMid, false);
 
-        var patternRect = TransformsService.CalculateRect(xUnit, yUnit, widthUnit, heightUnit, patternUnits, skBounds, skBounds, svgPatternServer);
+        var viewport = TransformsService.GetNearestViewport(svgVisualElement, skBounds);
+        var patternRect = TransformsService.CalculateRect(xUnit, yUnit, widthUnit, heightUnit, patternUnits, skBounds, viewport, svgPatternServer); //was previously: skBounds, the bounding box of the element, also as the viewport
         if (patternRect is null || patternRect.Value.Width <= 0f || patternRect.Value.Height <= 0f)
         {
             return false;

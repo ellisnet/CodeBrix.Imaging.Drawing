@@ -1100,28 +1100,29 @@ sync with anything below that changes.
     4. A vendored change to how a display-list command is drawn needs the
        matching change in BOTH backends: NoSkiaModel/DrawingPictureConverter
        and SkiaSvgModel. SvgFlavourParityTests catches a backend that drifted.
+       A change to upstream's SvgSceneRenderer, SkiaModel or SkiaSvgAssetLoader
+       has its counterpart in SvgPartRenderer, those backends and
+       ImagingSvgAssetLoader.
     5. CodeBrix.SvgParse grants its internals only to the CodeBrix.SkiaSvg
        assembly, so upstream code that uses an SvgParse internal (the
-       SvgElement._parent field, SvgElement.Attributes) does not compile
-       here. Re-apply this repository's own lines, each with a
-       "// Vendoring change:" comment above it (grep for it to find them
-       all): an assignment to _parent becomes the public
-       SvgElement.SetDetachedParent, and a use of Attributes goes through
-       SceneGraph/SvgParseInternalsShim.cs (SvgParseInternals.GetAttributes,
-       the shim's only reflection). SvgElement.WithTemporaryParent is public
-       and needs no change. Those comments and the shim file are the ONLY
-       departures from upstream besides the namespace rename and the
-       internalize pass.
+       SvgElement._parent field, SvgElement.Attributes, SvgElement.ElementName)
+       does not compile here. Re-apply this repository's own lines, each with a
+       "// Vendoring change:" comment above it (grep for it to find them all):
+       an assignment to _parent becomes the public
+       SvgElement.SetDetachedParent, and a use of Attributes or ElementName
+       goes through SceneGraph/SvgParseInternalsShim.cs
+       (SvgParseInternals.GetAttributes and GetElementName, the shim's only
+       reflection). SvgElement.WithTemporaryParent is public and needs no
+       change. Those comments and the shim file are the ONLY departures from
+       upstream besides the namespace rename and the internalize pass.
     6. Compare each vendored file with upstream modulo those three things (a
        sed of the namespace, "///" -> "//" and "^public " -> "internal ")
        before and after; only the files upstream changed should differ.
     7. Update the VENDORED STATE record below.
 
   VENDORED STATE. The vendored folders (ShimSkiaSharp/, Model/, SceneGraph/)
-  equal CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg at commit 207c4cd (the filter
-  compiler gaps and reference-cycle guards are its commit 0f2f546; 207c4cd
-  adds the fallback for an SVG font in a document that cannot be read, in
-  SceneGraph/SvgFontTextRenderer.cs). Keep
+  equal CodeBrix.SkiaSvg's src/CodeBrix.SkiaSvg at commit 668a7f6, but for the
+  lines of step 5. Keep
   src/CodeBrix.Imaging.Drawing.NoSkia.Svg/VENDORED-NOTICES.txt in step.
 
 - Opt-in Skia type names. src/CodeBrix.Imaging.Drawing.NoSkia.Package/build/
