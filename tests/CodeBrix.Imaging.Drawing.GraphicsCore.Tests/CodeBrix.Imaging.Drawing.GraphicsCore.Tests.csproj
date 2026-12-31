@@ -23,13 +23,13 @@
       The native libraries (CodeBrixSkia, codebrix_harfbuzz): every CodeBrix.GraphicsCore platform package,
       so the suite runs on each platform CodeBrix.GraphicsCore has natives for.
     -->
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever" Version="1.0.362.162" />
-    <PackageReference Include="CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever" Version="1.0.362.162" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSArm64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.MacOSX64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsX64.ApacheLicenseForever" Version="1.0.365.278" />
+    <PackageReference Include="CodeBrix.GraphicsCore.WindowsArm64.ApacheLicenseForever" Version="1.0.365.278" />
   </ItemGroup>
 
   <!--
@@ -59,6 +59,9 @@
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgReferenceCycleTests.cs" Link="Svg\DrawingSvgReferenceCycleTests.cs" />
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgElementAttributesTests.cs" Link="Svg\SvgElementAttributesTests.cs" />
     <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgFontTextRendererTests.cs" Link="Svg\SvgFontTextRendererTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\DrawingSvgExternalResourcesTests.cs" Link="Svg\DrawingSvgExternalResourcesTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\ImagingSvgAssetLoaderTests.cs" Link="Svg\ImagingSvgAssetLoaderTests.cs" />
+    <Compile Include="..\CodeBrix.Imaging.Drawing.NoSkia.Tests\Svg\SvgPatternPaintTests.cs" Link="Svg\SvgPatternPaintTests.cs" />
   </ItemGroup>
 
   <!--

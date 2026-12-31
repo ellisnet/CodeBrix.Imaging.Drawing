@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.Model;
+using CodeBrix.Imaging.Drawing.NoSkia.Svg.Model.Services;
 using CodeBrix.Imaging.Drawing.NoSkia.Svg.ShimSkiaSharp;
 using CodeBrix.Imaging.Fonts;
 using CodeBrix.Imaging.Fonts.Unicode;
@@ -21,7 +22,7 @@ namespace CodeBrix.Imaging.Drawing.Svg.Rendering;
 // registered font is used as a fallback, and when no fonts are registered at all every text
 // operation returns safe defaults (zero metrics and empty paths) instead of throwing.
 // </summary>
-internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
+internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader, ISvgExternalResourceOptions
 {
     private readonly SvgFontRegistry _fontRegistry;
 
@@ -42,6 +43,12 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
     // <c>&lt;font&gt;</c> elements) are enabled. Defaults to <c>true</c>.
     // </summary>
     public bool EnableSvgFonts { get; set; } = true;
+
+    // <summary>
+    // Gets or sets a value indicating whether what a document links to outside itself is
+    // fetched. Defaults to <c>true</c>.
+    // </summary>
+    public bool EnableExternalResources { get; set; } = true;
 
     // <inheritdoc />
     public SKImage LoadImage(Stream stream)
@@ -258,7 +265,7 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         }
 
         var options = CreateTextOptions(font);
-        var advance = TextMeasurer.Measure(text, options).Width;
+        var advance = MeasureAdvance(text, options);
         var ink = TextMeasurer.MeasureBounds(text, options);
 
         // MeasureBounds reports coordinates from the top-left of the layout box; convert to
@@ -286,7 +293,7 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         var textAlign = paint?.TextAlign ?? SKTextAlign.Left;
         if (textAlign != SKTextAlign.Left)
         {
-            var advance = TextMeasurer.Measure(text, options).Width;
+            var advance = MeasureAdvance(text, options);
             alignedX = textAlign == SKTextAlign.Center ? x - advance / 2f : x - advance;
         }
 
@@ -362,7 +369,25 @@ internal sealed class ImagingSvgAssetLoader : ISvgAssetLoader
         }
 
         var options = CreateTextOptions(font);
-        return TextMeasurer.Measure(text, options).Width;
+        return MeasureAdvance(text, options);
+    }
+
+    // The width the pen moves by. TextMeasurer.Measure rounds up to whole units, and the scene compiler takes the
+    // kerning of a pair from the difference of two widths, so the advances are added up here. Joiners draw nothing
+    // and have no width.
+    private static float MeasureAdvance(string text, TextOptions options)
+    {
+        var advance = 0f;
+        foreach (var glyph in TextShaper.ShapeText(text, options))
+        {
+            var index = glyph.StringIndex;
+            if (index < 0 || index >= text.Length || !IsInvisibleJoiner(text[index]))
+            {
+                advance += glyph.AdvanceX;
+            }
+        }
+
+        return advance;
     }
 
     private static bool CanRenderCodepoint(CodeBrix.Imaging.Fonts.FontMetrics metrics, int codepoint)

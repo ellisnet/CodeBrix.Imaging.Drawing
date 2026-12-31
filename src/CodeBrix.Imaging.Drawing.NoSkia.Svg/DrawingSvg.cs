@@ -112,6 +112,20 @@ public sealed partial class DrawingSvg : IDisposable
 #endif
     public DrawingSvgTextEmission TextEmission { get; set; } = DrawingSvgTextEmission.Runs;
 
+    /// <summary>
+    /// Whether what a document links to outside itself is fetched, from web addresses and from
+    /// files: pictures, other SVG documents and their elements, SVG fonts, and the style sheets
+    /// of <c>@import</c> rules. The default is <c>true</c>. Set this to <c>false</c> BEFORE
+    /// loading an SVG from someone the application does not know: nothing is fetched then, and
+    /// what uses a link is left out, without a warning. <c>data:</c> links and links into the
+    /// document itself work either way.
+    /// </summary>
+    public bool EnableExternalResources
+    {
+        get => _assetLoader.EnableExternalResources;
+        set => _assetLoader.EnableExternalResources = value;
+    }
+
     /// <summary>Whether a document has been loaded and compiled successfully.</summary>
     public bool IsLoaded => Picture != null;
 
@@ -207,7 +221,7 @@ public sealed partial class DrawingSvg : IDisposable
     public bool Load(string path)
     {
         if (String.IsNullOrWhiteSpace(path)) { throw new ArgumentException("A file path is required.", nameof(path)); }
-        return Compile(SvgService.Open(path), () => ReadMarkup(path));
+        return Compile(SvgService.Open(path, null, EnableExternalResources), () => ReadMarkup(path));
     }
 
     /// <summary>

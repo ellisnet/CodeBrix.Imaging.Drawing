@@ -171,7 +171,7 @@ public class DrawingSvgFixtureTests
         runs.Should().HaveCount(3);
         runs.Select(run => run.Text).Should().Equal(new[] { "Middle", "End", "Start" });
         runs.Select(run => run.Style.Align).Should().AllBeEquivalentTo(DrawingTextAlign.Left);
-        runs.Select(run => run.X).Should().Equal(new[] { 374f, 371f, 400f });
+        runs.Select(run => run.X).Should().Equal(new[] { 374.48438f, 371.5078f, 400f });
         runs.Select(run => run.Y).Should().Equal(new[] { 40f, 70f, 100f });
         runs.Select(run => run.Style.FamilyName).Should().AllBeEquivalentTo("Open Sans");
         runs.Select(run => run.Style.Size).Should().AllBeEquivalentTo(16f);

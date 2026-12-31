@@ -1610,6 +1610,8 @@ is no intermediate type to learn, and none to accidentally depend on.
     DrawingSvg()
     SvgFontRegistry Fonts { get; }                    // register fonts here BEFORE Load
     DrawingSvgTextEmission TextEmission { get; set; } // set BEFORE Load; default Runs
+    bool EnableExternalResources { get; set; }        // set BEFORE Load; default true: what a
+                                                      //   document links to is fetched
     bool Load(Stream stream)                          // true when the document loaded
     bool Load(string path)
     bool FromSvg(string svgMarkup)
@@ -1666,6 +1668,32 @@ load that records them:
                      the consumer needs per-glyph placement (laying out a PDF
                      text run, for instance). It renders within the SVG
                      tolerance of Runs, not bit-identically.
+
+WHAT A DOCUMENT FETCHES. An SVG can name things outside itself, and by default
+they are fetched: loading a document that somebody else wrote sends the
+requests that person wants, and reads the files that person names. An
+application that shows SVGs from people it does not know (mail, uploads, the
+web) should switch that off before the load:
+
+    using var svg = new DrawingSvg { EnableExternalResources = false };
+    svg.Load(stream);                                 // nothing is fetched
+
+What is fetched when it is true:
+  - pictures and SVG documents named by <image> and <feImage>;
+  - elements of other documents (href="other.svg#id"), for example in <use>;
+  - SVG fonts of other documents (font-face-uri, @font-face);
+  - style sheet files named by @import, for a document loaded from a path.
+From http, https and file addresses only. A relative link is taken from the
+path of Load(path); a document loaded from a stream or a string has no address,
+so its relative links lead nowhere. It happens on the calling thread, which
+waits: up to 15 seconds for each resource, with no limit for their number or
+size. A picture inside a part that the document itself animates is fetched
+again for each frame, so do not animate web pictures.
+
+A link that cannot be fetched does not stop the load: what uses it is left out,
+and one warning for each address goes to System.Diagnostics.Trace, not to
+Warnings. With EnableExternalResources = false the same is left out, and
+nothing is traced. data: links and links inside the document work either way.
 
 Font registry (SvgFontRegistry - the same name as in the SkiaSharp package -
 reached through DrawingSvg.Fonts):

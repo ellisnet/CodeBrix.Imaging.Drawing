@@ -560,7 +560,9 @@ Five test projects, plus a folder of linked helper sources:
       DrawingSvgDocumentAnimationTests, DrawingSvgAdditionsTests,
       SvgAdditionsReferenceTests, SvgFilterReferenceTests,
       DrawingSvgFilterPrimitivesTests, DrawingSvgReferenceCycleTests,
-      SvgElementAttributesTests, SvgFontTextRendererTests) and runs them against
+      SvgElementAttributesTests, SvgFontTextRendererTests,
+      DrawingSvgExternalResourcesTests, ImagingSvgAssetLoaderTests,
+      SvgPatternPaintTests) and runs them against
       the Skia flavour's SVG assembly - the committed reference images
       included. Their Drawing* engine names resolve through
       TestSupport/SvgTestTypeAliases.cs (empty under NOSKIA); their NOSKIA
@@ -595,6 +597,12 @@ Five test projects, plus a folder of linked helper sources:
           its override ends), SvgFontTextRendererTests (a font-face-uri or
           CSS @font-face src naming a missing document falls back to the
           next font instead of failing the load),
+          DrawingSvgExternalResourcesTests (what a document links to, with
+          EnableExternalResources on and off, in frames and additions too;
+          its web server is inside the test),
+          ImagingSvgAssetLoaderTests (exact text widths; marks and joiners
+          stay in the font of their letter), SvgPatternPaintTests (a pattern
+          without a tile paints nothing),
           NoSkiaFontRegistryTests (the obsolete earlier name still compiles
           and works - the one place the repository uses it, under a local
           pragma)
@@ -880,7 +888,8 @@ and Additions/References their reference PNGs, which THIS repository's managed
 renderer produced and a person checked by eye (CodeBrix.SkiaSvg plays no SMIL
 or CSS). SvgAdditionsReferenceTests (linked into both suites) compares both
 packages with them within the ordinary tolerance; a missing one is written
-only by the NoSkia suite with CREATE_SVG_ADDITION_REFERENCES=1. The folder
+only by the NoSkia suite with CREATE_SVG_ADDITION_REFERENCES=1 (delete a
+reference first to make it anew: one that exists is never overwritten). The folder
 is not a top-level sample folder, so the enumerating SVG tests do not see it.
 SvgFlavourParityTests also asserts the evaluated animation values EQUAL across
 the packages and compares animated frames and the opted-in additions within
@@ -1215,7 +1224,10 @@ Shared-source rules learned adding the animation-frame features:
 - Text is laid out with CodeBrix.Imaging.Fonts in managed code at TextShape
   construction and stored as verbs + points, so both backends draw the same
   outline. TextMeasurer.Measure rounds its box up to whole units; advances
-  are therefore summed from TryMeasureCharacterDimensions instead.
+  are therefore summed from TryMeasureCharacterDimensions instead. The SVG
+  text (ImagingSvgAssetLoader) sums TextShaper.ShapeText's advances for the
+  same reason: its compiler takes a pair's kerning from the difference of two
+  widths, which rounding would drown.
 - KERNING: CodeBrix.Imaging applies GPOS kern / legacy kern tables by default
   (KerningMode.Normal; None switches it off). A whole run must be shaped at
   once for kerning to apply, so tracked text and text blocks shape each run

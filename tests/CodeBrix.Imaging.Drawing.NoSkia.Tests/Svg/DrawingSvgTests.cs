@@ -245,11 +245,11 @@ public class DrawingSvgTests
     }
 
     [Theory]
-    //positions on the child elements
+    //positions on the child elements (large letters: between two pixels a small one has much less ink)
     [InlineData(
         @"<tspan x=""0"">I</tspan>I<tspan x=""40"">I</tspan>I<tspan x=""80"">I</tspan>",
         @"<tspan x=""0"">I</tspan><tspan x=""40"">I</tspan><tspan x=""80"">I</tspan>",
-        "",
+        @"style=""font-size: 32px""",
         5,
         3)]
     //a list of positions on the text element
@@ -418,14 +418,51 @@ public class DrawingSvgTests
         CountDifferentPixels(withTitle, withoutTitle).Should().Be(0);
     }
 
-    [Fact]
-    public void A_pattern_without_content_paints_nothing()
+    [Theory]
+    //no content at all, and content that draws nothing
+    [InlineData(@"width=""10"" height=""10""", "")]
+    [InlineData(@"width=""10"" height=""10""", @"<rect width=""5"" height=""5"" fill=""none""/>")]
+    //a tile of infinite size, for which there is no shader: the paint must not fall back to its plain color
+    [InlineData(@"width=""1e39"" height=""10""", @"<rect width=""5"" height=""5""/>")]
+    [InlineData(@"width=""10"" height=""1e39""", @"<rect width=""5"" height=""5""/>")]
+    [InlineData(@"width=""1e39"" height=""1e39""", @"<rect width=""5"" height=""5""/>")]
+    public void A_pattern_that_gives_no_tile_paints_nothing(string size, string content)
     {
         //Arrange + Act
-        using DrawingBitmap bitmap = DrawText(@"<pattern id=""p"" width=""10"" height=""10"" patternUnits=""userSpaceOnUse""/><rect width=""80"" height=""80"" fill=""url(#p)""/>");
+        using DrawingBitmap bitmap = DrawText($@"<pattern id=""p"" {size} patternUnits=""userSpaceOnUse"">{content}</pattern><rect width=""80"" height=""80"" fill=""url(#p)""/>");
 
         //Assert
         CountInk(bitmap).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("optimizeSpeed", true)]
+    [InlineData("pixelated", true)]
+    [InlineData("auto", false)]
+    public void An_feImage_picture_is_enlarged_with_the_quality_the_document_asks_for(string rendering, bool hardEdge)
+    {
+        //Arrange - a picture of one black and one white pixel, enlarged to the whole document
+        using var pixels = new DrawingSvg();
+        pixels.FromSvg(@"<svg xmlns=""http://www.w3.org/2000/svg"" width=""2"" height=""1""><rect width=""1"" height=""1""/><rect x=""1"" width=""1"" height=""1"" fill=""white""/></svg>").Should().BeTrue();
+        string link = "data:image/png;base64," + Convert.ToBase64String(pixels.RasterizeToPng());
+
+        //Act
+        using DrawingBitmap bitmap = DrawText(
+            @"<filter id=""f"" filterUnits=""userSpaceOnUse"" x=""0"" y=""0"" width=""100"" height=""100"" color-interpolation-filters=""sRGB"">"
+            + $@"<feImage image-rendering=""{rendering}"" preserveAspectRatio=""none"" xlink:href=""{link}""/></filter>"
+            + @"<rect width=""100"" height=""100"" filter=""url(#f)""/>");
+
+        //Assert - between the two pixels there are greys only when the enlargement is smooth
+        int greys = 0;
+        for (int x = 0; x < bitmap.Width; x++)
+        {
+            byte red = bitmap.GetPixel(x, 50).Red;
+            if (red > 20 && red < 235) { greys++; }
+        }
+        bitmap.GetPixel(2, 50).Red.Should().BeLessThan(20);
+        bitmap.GetPixel(97, 50).Red.Should().BeGreaterThan(235);
+        if (hardEdge) { greys.Should().BeLessThanOrEqualTo(1); }
+        else { greys.Should().BeGreaterThan(10); }
     }
 
     [Fact]
