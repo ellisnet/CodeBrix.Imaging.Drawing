@@ -18,7 +18,7 @@
     on any of them; CodeBrix.Sdl3 (the version those packages depend on) opens the GPU live mode's window.
   -->
   <ItemGroup>
-    <PackageReference Include="CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever" Version="1.0.361.444" />
+    <PackageReference Include="CodeBrix.Imaging.Drawing.GraphicsCore.ApacheLicenseForever" Version="1.0.365.335" />
     <PackageReference Include="CodeBrix.GraphicsCore.LinuxX64.ApacheLicenseForever" Version="1.0.365.278" />
     <PackageReference Include="CodeBrix.GraphicsCore.LinuxArm64.ApacheLicenseForever" Version="1.0.365.278" />
     <PackageReference Include="CodeBrix.GraphicsCore.LinuxRiscv64.ApacheLicenseForever" Version="1.0.365.278" />
